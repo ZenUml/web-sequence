@@ -381,19 +381,27 @@ describe('PreviewFrame', () => {
     expect(iframe.className).toContain('h-full');
   });
 
-  // Editor zoom (app-side): a manual zoom sizes the iframe to wrapper/scale and
-  // scales it back from the top-left, and the effective scale is reported.
-  it('editor zoom: manual zoom scales the iframe from the top-left and reports the scale', () => {
+  it('editor zoom: sends the current scale on ready without scaling the iframe or its scrollbars', () => {
     const onZoomChange = vi.fn();
-    const { container } = render(
+    const { container, rerender } = render(
       <PreviewFrame code="A.b" css="" stickyOffset={0} zoom={{ kind: 'manual', scale: 2 }} onZoomChange={onZoomChange} />,
     );
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
-    expect(iframe.style.transform).toBe('scale(2)');
-    expect(iframe.style.transformOrigin).toBe('0 0');
-    expect(iframe.style.width).toBe('50%');
-    expect(iframe.style.height).toBe('50%');
+    const post = vi.fn();
+    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
+    act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
+    expect(post).toHaveBeenCalledWith({ type: 'updateZoom', scale: 2 }, '*');
+    expect(iframe.style.transform).toBe('');
+    expect(iframe.style.width).toBe('');
+    expect(iframe.style.height).toBe('');
+    expect(iframe.className).toContain('h-full w-full');
     expect(onZoomChange).toHaveBeenLastCalledWith(2);
+
+    rerender(<PreviewFrame code="A.b" css="" stickyOffset={0} zoom={{ kind: 'manual', scale: 0.5 }} />);
+    expect(post).toHaveBeenLastCalledWith({ type: 'updateZoom', scale: 0.5 }, '*');
+    rerender(<PreviewFrame code="A.b" css="" stickyOffset={0} fit zoom={{ kind: 'manual', scale: 2 }} />);
+    expect(post).toHaveBeenCalledWith({ type: 'updateZoom', scale: 1 }, '*');
+    expect(container.querySelector('iframe')).toBe(iframe);
   });
 
   // DISCRIMINATING: fit-width uses viewport width / diagram width (not height).
@@ -421,7 +429,14 @@ describe('PreviewFrame', () => {
         window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 400, height: 600 } }));
       });
       expect(onZoomChange).toHaveBeenLastCalledWith(2);
-      expect(container.querySelector('iframe')!.style.transform).toBe('scale(2)');
+      expect(container.querySelector('iframe')!.style.transform).toBe('');
+      // The iframe's available viewport excludes its native scrollbar gutter.
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+          type: 'contentSize', width: 400, height: 600, viewport: { width: 785, height: 300 },
+        } }));
+      });
+      expect(onZoomChange).toHaveBeenLastCalledWith(785 / 400);
     } finally {
       globalThis.ResizeObserver = prev;
     }

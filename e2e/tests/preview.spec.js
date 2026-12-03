@@ -340,3 +340,41 @@ test('PRV-8: the renderer header shows a 100% zoom indicator', async ({
   await label.click();
   await expect(label).toHaveText('100%');
 });
+
+for (const { mode, dsl, axis } of [
+  { mode: 'width', dsl: Array.from({ length: 20 }, (_, i) => `A -> B: Message ${i + 1}`).join('\n'), axis: 'y' },
+  { mode: 'height', dsl: Array.from({ length: 10 }, (_, i) => `Participant${i} -> Participant${i + 1}: Hello`).join('\n'), axis: 'x' },
+]) {
+  test(`PRV-9: fit ${mode} keeps native scrollbars unscaled and scrollable`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => localStorage.setItem('loginAndsaveMessageSeen', JSON.stringify(true)));
+    await editorLocator(page).fill(dsl);
+    await waitPreviewReady(page);
+    await expect(mountLocator(page)).toContainText(mode === 'width' ? 'Message 20' : 'Participant10');
+    const frame = page.frameLocator('[data-testid="preview-iframe"]');
+    const naturalSize = () => frame.locator('#diagram').evaluate((el) => ({
+      width: el.querySelector('.bg-skin-canvas').scrollWidth,
+      height: el.scrollHeight,
+    }));
+    const natural = await naturalSize();
+    await page.getByTestId(`renderer-fit-${mode}`).click();
+    await expect.poll(async () => Number.parseInt(await page.getByTestId('renderer-zoom-label').innerText(), 10)).toBeGreaterThan(100);
+    const iframe = page.getByTestId('preview-iframe');
+    // Measure the frame's physical scale: native scrollbar thickness is multiplied
+    // by this factor when the entire iframe is transformed (the original bug).
+    const scale = await iframe.evaluate((el) => el.getBoundingClientRect().width / el.clientWidth);
+    expect(scale).toBeCloseTo(1, 2);
+    const afterZoom = await naturalSize();
+    expect(Math.abs(afterZoom.width - natural.width)).toBeLessThanOrEqual(2);
+    // Zoom can round each row's fractional border to a different device pixel.
+    // Natural dimensions must stay close, rather than grow by the zoom factor.
+    expect(Math.abs(afterZoom.height - natural.height)).toBeLessThanOrEqual(Math.max(2, natural.height * 0.02));
+    const scrollPosition = () => frame.locator('html').evaluate((el, axis) => axis === 'y' ? el.scrollTop : el.scrollLeft, axis);
+    await iframe.hover();
+    await page.mouse.wheel(axis === 'x' ? 500 : 0, axis === 'y' ? 500 : 0);
+    await expect.poll(scrollPosition).toBeGreaterThan(0);
+    await page.getByTestId('renderer-zoom-label').click();
+    await expect(page.getByTestId('renderer-zoom-label')).toHaveText('100%');
+    expect(await iframe.evaluate((el) => el.getBoundingClientRect().width / el.clientWidth)).toBeCloseTo(1, 2);
+  });
+}

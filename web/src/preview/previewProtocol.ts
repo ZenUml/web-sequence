@@ -24,6 +24,7 @@ export type HostMessage =
   // reliable across engines. Optional so existing tests/callers still type-check.
   | { type: 'render'; code: string; options: RenderOptions; token?: number }
   | { type: 'updateCss'; css: string; revision?: number }
+  | { type: 'updateZoom'; scale: number }
   | { type: 'getPng'; id: number; backingColor?: string }
   | { type: 'getSvg'; id: number; backingColor?: string }
   | { type: 'evalConsole'; id: number; expr: string };
@@ -40,15 +41,14 @@ export type FrameMessage =
   | { type: 'console'; level: string; args: string[] }
   | { type: 'evalResult'; id: number; ok: boolean; value: string }
   | { type: 'error'; message: string }
-  // Embed-only: posted after each render so the host can shrink-wrap the iframe
-  // to its natural content size (both width AND height). Only sent when the bootstrap
-  // was started in embed mode (previewHtml's `embed=true` path); ignored by non-embed
-  // PreviewFrame instances.
+  // Natural content size in every mode: embed shrink-wraps the iframe, Present
+  // fits it, and editor fit modes resolve their zoom against the available
+  // viewport (excluding native scrollbar gutters).
   // width  = .bg-skin-canvas.scrollWidth + 16px right buffer (so lifeline tails / right
   //           edges are not clipped by the card edge).
   // height = #diagram.scrollHeight + 24px bottom buffer (so lifeline dashes at the
   //           foot of each column are not clipped by the iframe bottom).
-  | { type: 'contentSize'; width: number; height: number };
+  | { type: 'contentSize'; width: number; height: number; viewport?: { width: number; height: number } };
 
 const FRAME_TYPES = new Set([
   'ready', 'rendered', 'codeChange', 'png', 'svg', 'console', 'evalResult', 'error',

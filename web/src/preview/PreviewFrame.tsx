@@ -58,7 +58,7 @@ export interface PreviewFrameProps {
   svgMode?: boolean;
   /**
    * Editor-mode zoom (ignored in embed and present modes). Applied app-side by
-   * scaling the iframe; see previewZoom.ts. Default: actual size.
+   * scaling the diagram inside the iframe; see previewZoom.ts. Default: actual size.
    */
   zoom?: PreviewZoom;
   /** Reports the effective editor-mode scale whenever it changes. */
@@ -83,6 +83,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(false);
+  const zoomScaleRef = useRef(1);
   // Iframe natural content size reported via 'contentSize' message, in ALL modes.
   // null = no report yet (iframe uses h-full / default width during initial load).
   // - embed: drives the explicit shrink-wrap px style (byte-identical to before).
@@ -180,6 +181,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
           // @zenuml bundle fired `ready` (e.g. async-transpiled SCSS/LESS) is not
           // dropped — the empty initial <style> would otherwise stay empty.
           post({ type: 'updateCss', css: cssRef.current });
+          if (zoomScaleRef.current !== 1) post({ type: 'updateZoom', scale: zoomScaleRef.current });
           break;
         case 'rendered':
           // Ack for acknowledged render delivery: the iframe applied this token's render,
@@ -214,6 +216,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
           // max-h + overflow-auto so an oversized diagram scrolls). fit: feeds the
           // scale-to-fit transform. editor: stored but never applied to the iframe.
           setContentSize({ width: msg.width, height: msg.height });
+          if (!embedMode && !presentingRef.current && msg.viewport) setViewport(msg.viewport);
           break;
       }
     }
@@ -309,6 +312,10 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   }, [editorZoomActive]);
   const effectiveZoom: PreviewZoom = svgMode && !renderSvg ? { kind: 'fit-width' } : zoom;
   const zoomScale = editorZoomActive ? resolveZoom(effectiveZoom, contentSize, viewport) : 1;
+  zoomScaleRef.current = zoomScale;
+  useEffect(() => {
+    if (readyRef.current) post({ type: 'updateZoom', scale: zoomScale });
+  }, [zoomScale]);
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
   useEffect(() => {
@@ -374,21 +381,16 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   // ResizeObserver measures in fit mode.
   //  - present fit (fit && contentSize known): iframe sized to natural px + scaled to
   //    fit, centred. overflow-hidden clips any sub-pixel rounding.
-  //  - editor (else): iframe fills the wrapper h-full w-full at actual size. Other
-  //    zoom levels size the iframe to wrapper/scale and scale it back up from the
-  //    top-left corner, so the diagram scrolls inside the iframe at any zoom and
-  //    pointer input maps through the transform.
+  //  - editor: the iframe always fills the viewport. Only its diagram is zoomed,
+  //    so native scrollbars keep their normal size at every diagram scale.
   const presenting = fit && contentSize !== null;
-  const zoomed = !presenting && zoomScale !== 1;
   return (
     <div
       ref={wrapperRef}
       className={
         presenting
           ? 'h-full w-full flex items-center justify-center overflow-hidden'
-          : zoomed
-            ? 'relative h-full w-full overflow-hidden'
-            : 'h-full w-full'
+          : 'h-full w-full'
       }
     >
       {presenting
@@ -398,14 +400,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
             transform: `scale(${fitScale})`,
             transformOrigin: 'center center',
           })
-        : zoomed
-          ? iframeEl('absolute left-0 top-0 border-0', {
-              width: `${100 / zoomScale}%`,
-              height: `${100 / zoomScale}%`,
-              transform: `scale(${zoomScale})`,
-              transformOrigin: '0 0',
-            })
-          : iframeEl('h-full w-full border-0')}
+        : iframeEl('h-full w-full border-0')}
     </div>
   );
 });
