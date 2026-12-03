@@ -11,6 +11,23 @@ import { PreviewFrame, type PreviewHandle } from './PreviewFrame';
 describe('PreviewFrame', () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it('disables iframe scrolling only while presenting, without reloading the document', () => {
+    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const { container, rerender } = render(<PreviewFrame {...props} />);
+    const iframe = container.querySelector('iframe')!;
+    const srcdoc = iframe.getAttribute('srcdoc');
+    expect(iframe).not.toHaveAttribute('scrolling');
+    rerender(<PreviewFrame {...props} fit />);
+    expect(iframe).toHaveAttribute('scrolling', 'no');
+    expect(container.querySelector('iframe')).toBe(iframe);
+    expect(iframe.getAttribute('srcdoc')).toBe(srcdoc);
+    rerender(<PreviewFrame {...props} />);
+    expect(iframe).not.toHaveAttribute('scrolling');
+    expect(container.querySelector('iframe')).toBe(iframe);
+    rerender(<PreviewFrame {...props} fit embed />);
+    expect(container.querySelector('iframe')).not.toHaveAttribute('scrolling');
+  });
+
   it('accepts Escape only from its own iframe while presenting, without replacing the iframe', () => {
     const onExitPresentation = vi.fn();
     const props = { code: 'A.b', css: '', stickyOffset: 0, onExitPresentation };

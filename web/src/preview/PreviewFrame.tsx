@@ -349,6 +349,9 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
       title="ZenUML preview"
       srcDoc={srcdoc}
       className={className}
+      // Core's viewport-sized intersection detectors can outlive a resize. The
+      // presentation already fits the diagram, so they must not create scrollbars.
+      scrolling={fit && !embedMode ? 'no' : undefined}
       // A dark host color-scheme with a default-scheme srcdoc makes Chromium
       // composite an opaque white iframe canvas even when both backgrounds
       // compute as transparent. Keep the embedded canvas transparent too.
@@ -392,7 +395,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
       }
     >
       {presenting
-        ? iframeEl('border-0', {
+        ? iframeEl('shrink-0 border-0', {
             width: `${contentSize.width}px`,
             height: `${contentSize.height}px`,
             transform: `scale(${fitScale})`,
