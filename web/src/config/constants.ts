@@ -22,4 +22,5 @@ export const LS_KEYS = {
   pledgeModalSeen: 'pledgeModalSeen',
   lastSeenVersion: 'lastSeenVersion',
   lastAuthProvider: 'lastAuthProvider',
+  previewHandToolEnabled: 'previewHandToolEnabled',
 } as const;

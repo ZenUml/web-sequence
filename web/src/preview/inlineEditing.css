@@ -1,0 +1,12 @@
+/* Core's fixed light hover/edit backgrounds clash with dark diagram text.
+   Use a paired surface/text role for every label, including custom participants.
+   Keep these host rules separate from the document's editable CSS. */
+#mounting-point .editable-span-base.editable-span-hover[role],
+#mounting-point .editable-span-base.editable-span-editing {
+  background-color: var(
+    --color-bg-participant,
+    var(--color-bg-frame, var(--color-bg-base, #fff))
+  );
+  color: var(--color-text-participant, var(--color-text-base, #222));
+  caret-color: currentColor;
+}

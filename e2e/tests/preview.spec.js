@@ -340,3 +340,68 @@ test('PRV-8: the renderer header shows a 100% zoom indicator', async ({
   await label.click();
   await expect(label).toHaveText('100%');
 });
+
+for (const { mode, dsl, axis } of [
+  { mode: 'width', dsl: Array.from({ length: 20 }, (_, i) => `A -> B: Message ${i + 1}`).join('\n'), axis: 'y' },
+  { mode: 'height', dsl: Array.from({ length: 10 }, (_, i) => `Participant${i} -> Participant${i + 1}: Hello`).join('\n'), axis: 'x' },
+]) {
+  test(`PRV-9: fit ${mode} keeps native scrollbars unscaled and scrollable`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const handTool = page.getByTestId('renderer-hand-tool');
+    if (await handTool.getAttribute('aria-pressed') === 'true') await handTool.click();
+    await expect(handTool).toHaveAttribute('aria-pressed', 'false');
+    await page.evaluate(() => localStorage.setItem('loginAndsaveMessageSeen', JSON.stringify(true)));
+    await editorLocator(page).fill(dsl);
+    await waitPreviewReady(page);
+    await expect(mountLocator(page)).toContainText(mode === 'width' ? 'Message 20' : 'Participant10');
+    const frame = page.frameLocator('[data-testid="preview-iframe"]');
+    const naturalSize = () => frame.locator('#diagram').evaluate((el) => ({
+      width: el.querySelector('.bg-skin-canvas').scrollWidth,
+      height: el.scrollHeight,
+    }));
+    const natural = await naturalSize();
+    await page.getByTestId(`renderer-fit-${mode}`).click();
+    await expect.poll(async () => Number.parseInt(await page.getByTestId('renderer-zoom-label').innerText(), 10)).toBeGreaterThan(100);
+    await expect(page.getByTestId('preview-iframe')).toHaveAttribute('scrolling', 'no');
+    // Native scrollbars live in the host viewport, outside the scaled camera.
+    const viewport = page.getByTestId('preview-viewport');
+    const viewportMetrics = () => viewport.evaluate((el) => ({
+      scaleX: el.getBoundingClientRect().width / el.offsetWidth,
+      scaleY: el.getBoundingClientRect().height / el.offsetHeight,
+      overflow: getComputedStyle(el).overflow,
+    }));
+    const assertUnscaled = async () => {
+      const metrics = await viewportMetrics();
+      expect(metrics.scaleX).toBeCloseTo(1, 2);
+      expect(metrics.scaleY).toBeCloseTo(1, 2);
+      expect(metrics.overflow).toBe('auto');
+    };
+    await assertUnscaled();
+    const afterZoom = await naturalSize();
+    expect(Math.abs(afterZoom.width - natural.width)).toBeLessThanOrEqual(2);
+    // Zoom can round each row's fractional border to a different device pixel.
+    // Natural dimensions must stay close, rather than grow by the zoom factor.
+    expect(Math.abs(afterZoom.height - natural.height)).toBeLessThanOrEqual(Math.max(2, natural.height * 0.02));
+    const scrollPosition = () => viewport.evaluate((el, axis) => axis === 'y' ? el.scrollTop : el.scrollLeft, axis);
+    await viewport.hover();
+    await page.mouse.wheel(axis === 'x' ? 500 : 0, axis === 'y' ? 500 : 0);
+    await expect.poll(scrollPosition).toBeGreaterThan(0);
+    await page.getByTestId('renderer-zoom-label').click();
+    await expect(page.getByTestId('renderer-zoom-label')).toHaveText('100%');
+    await assertUnscaled();
+  });
+}
+
+test('PRV-10: fitting a large diagram below 100% leaves no phantom scroll range', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const code = Array.from({ length: 10 }, (_, i) => `Participant${i} -> Participant${i + 1}: Hello`).join('\n');
+  await editorLocator(page).fill(code);
+  await expect(mountLocator(page)).toContainText('Participant10');
+  await page.getByTestId('renderer-fit').click();
+  await expect.poll(async () => Number.parseInt(await page.getByTestId('renderer-zoom-label').innerText(), 10)).toBeLessThan(100);
+  const viewport = page.getByTestId('preview-viewport');
+  await expect.poll(() => viewport.evaluate((el) => ({
+    horizontalOverflow: el.scrollWidth - el.clientWidth,
+    verticalOverflow: el.scrollHeight - el.clientHeight,
+  }))).toEqual({ horizontalOverflow: 0, verticalOverflow: 0 });
+});

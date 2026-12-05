@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, act } from '@testing-library/react';
+import { render, act, fireEvent } from '@testing-library/react';
 
 vi.mock('@zenuml/core/dist/zenuml?url', () => ({ default: '/zenuml-test-url.js' }));
 
@@ -10,6 +10,25 @@ import { PreviewFrame, type PreviewHandle } from './PreviewFrame';
 
 describe('PreviewFrame', () => {
   beforeEach(() => vi.restoreAllMocks());
+
+  it('keeps camera scrollbars in the host and preserves the iframe across presentation', () => {
+    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const { container, rerender } = render(<PreviewFrame {...props} />);
+    const iframe = container.querySelector('iframe')!;
+    const srcdoc = iframe.getAttribute('srcdoc');
+    expect(iframe).toHaveAttribute('scrolling', 'no');
+    expect(iframe.closest('[data-testid="preview-viewport"]')).toHaveClass('overflow-auto');
+    rerender(<PreviewFrame {...props} fit />);
+    expect(iframe).toHaveAttribute('scrolling', 'no');
+    expect(container.querySelector('iframe')).toBe(iframe);
+    expect(iframe.getAttribute('srcdoc')).toBe(srcdoc);
+    rerender(<PreviewFrame {...props} />);
+    expect(iframe).toHaveAttribute('scrolling', 'no');
+    expect(iframe.closest('[data-testid="preview-viewport"]')).toHaveClass('overflow-auto');
+    expect(container.querySelector('iframe')).toBe(iframe);
+    rerender(<PreviewFrame {...props} fit embed />);
+    expect(container.querySelector('iframe')).not.toHaveAttribute('scrolling');
+  });
 
   it('accepts Escape only from its own iframe while presenting, without replacing the iframe', () => {
     const onExitPresentation = vi.fn();
@@ -364,40 +383,77 @@ describe('PreviewFrame', () => {
     expect(iframe.style.height).toBe('344px');
   });
 
-  // GATING CANARY: storing contentSize in ALL modes (Phase 2 ungate) must NOT leak
-  // into the editor (non-embed, non-fit) iframe. The message is stored in state but
-  // intentionally not applied — the iframe keeps h-full w-full with no inline px. If
-  // this goes red, the mode gating regressed and the editor pane is being sized wrong.
-  it('in non-embed non-fit mode: contentSize is stored but NOT applied (style stays unset)', () => {
+  it('desktop canvas uses the full natural diagram size so panning can reveal every edge', () => {
     const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
     act(() => {
       window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 265, height: 344 } }));
     });
-    expect(iframe.style.width).toBe('');
-    expect(iframe.style.height).toBe('');
-    expect(iframe.style.transform).toBe('');
-    expect(iframe.className).toContain('h-full');
+    expect(iframe.style.width).toBe('265px');
+    expect(iframe.style.height).toBe('344px');
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
   });
 
-  // Editor zoom (app-side): a manual zoom sizes the iframe to wrapper/scale and
-  // scales it back from the top-left, and the effective scale is reported.
-  it('editor zoom: manual zoom scales the iframe from the top-left and reports the scale', () => {
+  it.each([
+    { ctrlKey: true, cancelable: true },
+    { ctrlKey: true, cancelable: false },
+    { metaKey: true, cancelable: true },
+  ])('reserves modified wheel events on the host canvas for the browser: %j', (modifiers) => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const viewport = container.querySelector('[data-testid="preview-viewport"]')!;
+    const canvasWheel = vi.fn((event: Event) => event.preventDefault());
+    viewport.addEventListener('wheel', canvasWheel, true);
+
+    const event = new WheelEvent('wheel', { deltaY: -120, bubbles: true, ...modifiers });
+    viewport.dispatchEvent(event);
+
+    expect(canvasWheel).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    const plainWheel = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+    viewport.dispatchEvent(plainWheel);
+    expect(canvasWheel).toHaveBeenCalledTimes(1);
+    expect(plainWheel.defaultPrevented).toBe(true);
+  });
+
+  it('editor zoom: manual zoom scales the camera while keeping host scrollbars unscaled', () => {
     const onZoomChange = vi.fn();
     const { container } = render(
       <PreviewFrame code="A.b" css="" stickyOffset={0} zoom={{ kind: 'manual', scale: 2 }} onZoomChange={onZoomChange} />,
     );
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
-    expect(iframe.style.transform).toBe('scale(2)');
+    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 400, height: 600 } }));
+    });
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(2)');
     expect(iframe.style.transformOrigin).toBe('0 0');
-    expect(iframe.style.width).toBe('50%');
-    expect(iframe.style.height).toBe('50%');
+    expect(iframe.style.width).toBe('400px');
+    expect(iframe.style.height).toBe('600px');
+    expect(iframe.closest('[data-testid="preview-viewport"]')).toHaveClass('overflow-auto');
+    expect((iframe.closest('[data-testid="preview-viewport"]') as HTMLElement).style.transform).toBe('');
+    expect(iframe).toHaveAttribute('scrolling', 'no');
     expect(onZoomChange).toHaveBeenLastCalledWith(2);
   });
 
+  it('mobile zoom sends the latest content scale on ready and resets it for the desktop camera', () => {
+    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const { container, rerender } = render(<PreviewFrame {...props} svgMode zoom={{ kind: 'manual', scale: 2 }} />);
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const post = vi.fn();
+    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })));
+    expect(post).toHaveBeenCalledWith({ type: 'updateZoom', scale: 2 }, '*');
+    expect(iframe.style.transform).toBe('');
+    rerender(<PreviewFrame {...props} svgMode zoom={{ kind: 'manual', scale: 0.5 }} />);
+    expect(post).toHaveBeenLastCalledWith({ type: 'updateZoom', scale: 0.5 }, '*');
+    rerender(<PreviewFrame {...props} zoom={{ kind: 'manual', scale: 2 }} />);
+    expect(post).toHaveBeenCalledWith({ type: 'updateZoom', scale: 1 }, '*');
+    expect(container.querySelector('iframe')).toBe(iframe);
+  });
+
   // DISCRIMINATING: fit-width uses viewport width / diagram width (not height).
-  it('editor zoom: fit width resolves against the wrapper and diagram widths', () => {
+  it.each([false, true])('fit width uses its owning viewport, excluding native gutters (mobile: %s)', (svgMode) => {
     class FakeRO {
       constructor(private cb: ResizeObserverCallback) {}
       observe(el: Element) {
@@ -413,7 +469,7 @@ describe('PreviewFrame', () => {
     try {
       const onZoomChange = vi.fn();
       const { container } = render(
-        <PreviewFrame code="A.b" css="" stickyOffset={0} zoom={{ kind: 'fit-width' }} onZoomChange={onZoomChange} />,
+        <PreviewFrame code="A.b" css="" stickyOffset={0} svgMode={svgMode} zoom={{ kind: 'fit-width' }} onZoomChange={onZoomChange} />,
       );
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
@@ -421,10 +477,349 @@ describe('PreviewFrame', () => {
         window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 400, height: 600 } }));
       });
       expect(onZoomChange).toHaveBeenLastCalledWith(2);
-      expect(container.querySelector('iframe')!.style.transform).toBe('scale(2)');
+      expect(container.querySelector('iframe')!.style.transform).toBe(svgMode ? '' : 'translate(0px, 0px) scale(2)');
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+          type: 'contentSize', width: 400, height: 600, viewport: { width: 785, height: 300 },
+        } }));
+      });
+      expect(onZoomChange).toHaveBeenLastCalledWith(svgMode ? 785 / 400 : 2);
     } finally {
       globalThis.ResizeObserver = prev;
     }
+  });
+
+  it('wheel zoom keeps the cursor anchor fixed, reports the scale, and reset works at an unchanged 100% command', () => {
+    const onZoomChange = vi.fn();
+    const props = { code: 'A.b', css: '', stickyOffset: 0, onZoomChange };
+    const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
+    const iframe = container.querySelector('iframe')!;
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.wheel(getByTestId('preview-viewport'), { clientX: 200, clientY: 100, deltaY: -Math.log(2) / 0.002 });
+    expect(iframe.style.transform).toBe('translate(-200px, -100px) scale(2)');
+    expect(onZoomChange).toHaveBeenLastCalledWith(2);
+    // The inverse gesture returns both the scale AND anchor translation to zero.
+    fireEvent.wheel(getByTestId('preview-viewport'), { clientX: 200, clientY: 100, deltaY: Math.log(2) / 0.002 });
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    fireEvent.wheel(getByTestId('preview-viewport'), { clientX: 200, clientY: 100, deltaY: -Math.log(2) / 0.002 });
+    rerender(<PreviewFrame {...props} zoom={{ kind: 'manual', scale: 1 }} />);
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    expect(container.querySelector('iframe')).toBe(iframe);
+    fireEvent.wheel(getByTestId('preview-viewport'), { clientX: 300, clientY: 150, deltaY: -Math.log(2) / 0.002 });
+    expect(iframe.style.transform).toBe('translate(-300px, -150px) scale(2)');
+  });
+
+  it('keeps the first wheel anchor until 300ms after the last wheel, then picks a new anchor', () => {
+    vi.useFakeTimers();
+    try {
+      const { container, getByTestId, unmount } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+      const iframe = container.querySelector('iframe')!;
+      act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+      const viewport = getByTestId('preview-viewport');
+      const delta = Math.log(2) / 0.002;
+      fireEvent.wheel(viewport, { clientX: 100, clientY: 50, deltaY: -delta });
+      expect(iframe.style.transform).toBe('translate(-100px, -50px) scale(2)');
+      act(() => vi.advanceTimersByTime(200));
+      fireEvent.wheel(viewport, { clientX: 300, clientY: 150, deltaY: -delta });
+      expect(iframe.style.transform).toBe('translate(-300px, -150px) scale(4)');
+      // More than 300ms since the first wheel, but only 200ms since the last.
+      act(() => vi.advanceTimersByTime(200));
+      fireEvent.wheel(viewport, { clientX: 500, clientY: 300, deltaY: delta });
+      expect(iframe.style.transform).toBe('translate(-100px, -50px) scale(2)');
+      act(() => vi.advanceTimersByTime(300));
+      fireEvent.wheel(viewport, { clientX: 300, clientY: 200, deltaY: delta });
+      expect(iframe.style.transform).toBe('translate(100px, 75px) scale(1)');
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('normalizes line wheel units, clamps extreme zoom, and ignores editor controls inside the iframe', () => {
+    const onZoomChange = vi.fn();
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} onZoomChange={onZoomChange} />);
+    const iframe = container.querySelector('iframe')!;
+    const doc = iframe.contentDocument!;
+    const input = doc.createElement('input');
+    doc.body.appendChild(input);
+    fireEvent.wheel(input, { deltaY: -100 });
+    expect(onZoomChange).toHaveBeenLastCalledWith(1);
+    fireEvent.wheel(doc.body, { deltaY: -1, deltaMode: 1 });
+    expect(onZoomChange).toHaveBeenLastCalledWith(Math.exp(0.032));
+    fireEvent.wheel(doc.body, { deltaY: -10000 });
+    expect(onZoomChange).toHaveBeenLastCalledWith(4);
+    fireEvent.wheel(doc.body, { deltaY: 10000 });
+    expect(onZoomChange).toHaveBeenLastCalledWith(0.25);
+  });
+
+  it('pauses pointer navigation without moving the canvas and resumes at the same scale', () => {
+    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
+    const iframe = container.querySelector('iframe')!;
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    const wheel = { clientX: 200, clientY: 100, deltaY: -Math.log(2) / 0.002 };
+    fireEvent.wheel(getByTestId('preview-viewport'), wheel);
+    const transform = iframe.style.transform;
+    expect(transform).toBe('translate(-200px, -100px) scale(2)');
+    rerender(<PreviewFrame {...props} navigationEnabled={false} />);
+    expect(iframe.style.transform).toBe(transform);
+    expect(getByTestId('preview-viewport').style.cursor).toBe('');
+    const event = new WheelEvent('wheel', { ...wheel, bubbles: true, cancelable: true });
+    act(() => iframe.contentDocument!.body.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(false);
+    fireEvent.wheel(getByTestId('preview-viewport'), wheel);
+    expect(iframe.style.transform).toBe(transform);
+    rerender(<PreviewFrame {...props} navigationEnabled />);
+    expect(container.querySelector('iframe')).toBe(iframe);
+    fireEvent.wheel(getByTestId('preview-viewport'), { ...wheel, clientX: 300, clientY: 200, deltaY: -wheel.deltaY });
+    expect(iframe.style.transform).toBe('translate(50px, 50px) scale(1)');
+  });
+
+  it.each([1, 4])('continues a mouse press forwarded as pen moves and ends on pointer %i release', (releaseId) => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const iframe = container.querySelector('iframe')!;
+    const body = iframe.contentDocument!.body;
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.pointerDown(body, { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 100, clientY: 80 });
+    // Neither an unrelated touch nor a hovering pen belongs to this mouse drag.
+    fireEvent.pointerMove(body, { pointerType: 'touch', pointerId: 4, buttons: 1, clientX: 160, clientY: 120 });
+    fireEvent.pointerMove(body, { pointerType: 'pen', pointerId: 4, buttons: 0, clientX: 160, clientY: 120 });
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    fireEvent.pointerMove(body, { pointerType: 'pen', pointerId: 4, buttons: 1, clientX: 160, clientY: 120 });
+    expect(iframe.style.transform).toBe('translate(60px, 40px) scale(1)');
+    fireEvent.pointerUp(body, { pointerType: releaseId === 1 ? 'mouse' : 'pen', pointerId: releaseId, button: 0, buttons: 0 });
+    fireEvent.pointerMove(body, { pointerType: 'pen', pointerId: 4, buttons: 1, clientX: 220, clientY: 200 });
+    expect(iframe.style.transform).toBe('translate(60px, 40px) scale(1)');
+  });
+
+  it.each([
+    { fit: false, navigationEnabled: false },
+    { fit: false, navigationEnabled: true },
+    { fit: true, navigationEnabled: false },
+    { fit: true, navigationEnabled: true },
+  ])('temporarily pans with the middle button and restores the cursor: %j', (mode) => {
+    const { container, getByTestId } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} {...mode} />);
+    const iframe = container.querySelector('iframe')!;
+    const doc = iframe.contentDocument!;
+    const viewport = getByTestId('preview-viewport');
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    const originalCursor = viewport.style.cursor;
+    const down = new PointerEvent('pointerdown', { pointerType: 'mouse', pointerId: 7, button: 1, buttons: 4, clientX: 100, clientY: 80, screenX: 400, screenY: 300, bubbles: true, cancelable: true });
+    act(() => doc.body.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(false);
+    expect(viewport.style.cursor).toBe('grabbing');
+    expect(iframe.style.cursor).toBe('grabbing');
+    expect(doc.body.style.cursor).toBe('grabbing');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    expect(doc.documentElement).toHaveAttribute('data-preview-dragging');
+    const nativeMouseDown = vi.fn();
+    doc.body.addEventListener('mousedown', nativeMouseDown, { once: true });
+    const mouseDown = new MouseEvent('mousedown', { button: 1, buttons: 4, bubbles: true, cancelable: true });
+    act(() => doc.body.dispatchEvent(mouseDown));
+    expect(mouseDown.defaultPrevented).toBe(true);
+    expect(nativeMouseDown).not.toHaveBeenCalled();
+    doc.body.removeEventListener('mousedown', nativeMouseDown);
+    fireEvent.pointerMove(doc.body, { pointerType: 'mouse', pointerId: 7, buttons: 4, clientX: 160, clientY: 120, screenX: 470, screenY: 345 });
+    expect(iframe.style.transform).toBe('translate(70px, 45px) scale(1)');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    fireEvent.pointerUp(doc.body, { pointerType: 'mouse', pointerId: 7, button: 1, buttons: 0 });
+    expect(viewport.style.cursor).toBe(originalCursor);
+    expect(doc.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    const auxClick = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true });
+    act(() => doc.body.dispatchEvent(auxClick));
+    expect(auxClick.defaultPrevented).toBe(true);
+    // Releasing the middle button ends navigation even when another button moves.
+    fireEvent.pointerMove(doc.body, { pointerType: 'mouse', pointerId: 7, buttons: 1, clientX: 240, clientY: 180 });
+    expect(iframe.style.transform).toBe('translate(70px, 45px) scale(1)');
+  });
+
+  it('tracks a middle-button drag on the host document without pointer capture', () => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const frameDocument = iframe.contentDocument!;
+    const target = frameDocument.createElement('span');
+    frameDocument.body.appendChild(target);
+    const setPointerCapture = vi.fn();
+    Object.defineProperty(target, 'setPointerCapture', { configurable: true, value: setPointerCapture });
+    act(() => window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow,
+      data: { type: 'contentSize', width: 800, height: 600 },
+    })));
+
+    const down = new PointerEvent('pointerdown', {
+      pointerType: 'mouse', pointerId: 31, button: 1, buttons: 4,
+      clientX: 100, clientY: 80, screenX: 400, screenY: 300,
+      bubbles: true, cancelable: true,
+    });
+    act(() => target.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(false);
+    expect(setPointerCapture).not.toHaveBeenCalled();
+    expect(document.documentElement).toHaveAttribute('data-preview-dragging');
+    expect(frameDocument.documentElement).toHaveAttribute('data-preview-dragging');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+
+    act(() => document.body.dispatchEvent(new PointerEvent('pointermove', {
+      pointerType: 'mouse', pointerId: 31, button: -1, buttons: 4,
+      clientX: 170, clientY: 125, screenX: 470, screenY: 345,
+      bubbles: true, cancelable: true,
+    })));
+    expect(iframe.style.transform).toBe('translate(70px, 45px) scale(1)');
+    expect(document.documentElement).toHaveAttribute('data-preview-dragging');
+    expect(frameDocument.documentElement).toHaveAttribute('data-preview-dragging');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+
+    act(() => document.body.dispatchEvent(new PointerEvent('pointerup', {
+      pointerType: 'mouse', pointerId: 31, button: 1, buttons: 0, bubbles: true,
+    })));
+    expect(document.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+    expect(frameDocument.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+  });
+
+  it('keeps the middle-button hand cursor on a mouse-to-pen continuation until forwarded pointerup', () => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const body = iframe.contentDocument!.body;
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.pointerDown(body, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 4, clientX: 100, clientY: 80 });
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    fireEvent.pointerMove(body, { pointerType: 'pen', pointerId: 4, buttons: 1, clientX: 160, clientY: 120 });
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    fireEvent.pointerMove(body, { pointerType: 'pen', pointerId: 4, buttons: 4, clientX: 160, clientY: 120 });
+    expect(iframe.style.transform).toBe('translate(60px, 40px) scale(1)');
+    fireEvent.pointerUp(body, { pointerType: 'pen', pointerId: 4, button: 1, buttons: 0 });
+    expect(iframe.contentDocument!.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+  });
+
+  it('sets the captured target and iframe cursor immediately and restores their original styles', () => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const doc = iframe.contentDocument!;
+    const target = doc.createElement('span');
+    target.style.setProperty('cursor', 'text', 'important');
+    doc.body.appendChild(target);
+    iframe.style.cursor = 'crosshair';
+    fireEvent.pointerDown(target, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 4 });
+    expect(target.style.cursor).toBe('grabbing');
+    expect(target.style.getPropertyPriority('cursor')).toBe('important');
+    expect(iframe.style.cursor).toBe('grabbing');
+    expect(iframe.style.getPropertyPriority('cursor')).toBe('important');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    fireEvent.pointerMove(target, { pointerType: 'mouse', pointerId: 1, buttons: 4, clientX: 60, clientY: 40 });
+    fireEvent.pointerUp(target, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 0 });
+    expect(target.style.cursor).toBe('text');
+    expect(target.style.getPropertyPriority('cursor')).toBe('important');
+    expect(iframe.style.cursor).toBe('crosshair');
+    expect(iframe.style.getPropertyPriority('cursor')).toBe('');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    expect(doc.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+  });
+
+  it.each(['cancel', 'unmount'] as const)('cleans up the middle-button hand cursor on %s', (end) => {
+    const { container, unmount } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const doc = iframe.contentDocument!;
+    const body = doc.body;
+    const viewport = container.querySelector<HTMLElement>('[data-testid="preview-viewport"]')!;
+    const originalBodyCursor = body.style.cursor;
+    const originalIframeCursor = iframe.style.cursor;
+    const originalViewportCursor = viewport.style.cursor;
+    fireEvent.pointerDown(body, { pointerType: 'mouse', pointerId: 9, button: 1, buttons: 4, clientX: 100, clientY: 80 });
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    expect(doc.documentElement).toHaveAttribute('data-preview-dragging');
+
+    if (end === 'cancel') {
+      fireEvent.pointerCancel(body, { pointerType: 'mouse', pointerId: 9, button: 1, buttons: 0 });
+    } else {
+      unmount();
+    }
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    expect(doc.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+    expect(body.style.cursor).toBe(originalBodyCursor);
+    expect(iframe.style.cursor).toBe(originalIframeCursor);
+    expect(container.querySelector<HTMLElement>('[data-testid="preview-viewport"]')?.style.cursor ?? '').toBe(originalViewportCursor);
+  });
+
+  it('uses stable screen deltas when captured iframe-local coordinates lag its camera transform', () => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const body = iframe.contentDocument!.body;
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.pointerDown(body, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 4, clientX: 100, clientY: 80, screenX: 400, screenY: 300 });
+    fireEvent.pointerMove(body, { pointerType: 'mouse', pointerId: 1, buttons: 4, clientX: 150, clientY: 110, screenX: 450, screenY: 330 });
+    expect(iframe.style.transform).toBe('translate(50px, 30px) scale(1)');
+    vi.spyOn(iframe, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 30, 800, 600));
+    fireEvent.pointerMove(body, { pointerType: 'mouse', pointerId: 1, buttons: 4, clientX: 160, clientY: 120, screenX: 460, screenY: 340 });
+    expect(iframe.style.transform).toBe('translate(60px, 40px) scale(1)');
+    fireEvent.pointerUp(body, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 0 });
+  });
+
+  it('keeps the temporary hand held through wheel zoom and rebases the next pan', () => {
+    const { container, getByTestId } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const viewport = getByTestId('preview-viewport');
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.pointerDown(viewport, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 4, clientX: 100, clientY: 80 });
+    fireEvent.pointerMove(viewport, { pointerType: 'mouse', pointerId: 1, buttons: 4, clientX: 160, clientY: 120 });
+    fireEvent.wheel(viewport, { clientX: 160, clientY: 120, deltaY: -Math.log(2) / 0.002 });
+    expect(iframe.style.transform).toBe('translate(-40px, -40px) scale(2)');
+    expect(viewport.style.cursor).toBe('grabbing');
+    fireEvent.pointerMove(viewport, { pointerType: 'mouse', pointerId: 1, buttons: 4, clientX: 170, clientY: 130 });
+    expect(iframe.style.transform).toBe('translate(-30px, -30px) scale(2)');
+    fireEvent.pointerUp(viewport, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 0 });
+    fireEvent.wheel(viewport, { deltaY: -100 });
+    expect(iframe.style.transform).toBe('translate(-30px, -30px) scale(2)');
+  });
+
+  it('does not start temporary middle-button navigation from an input', () => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const iframe = container.querySelector('iframe')!;
+    const doc = iframe.contentDocument!;
+    const input = doc.createElement('input');
+    doc.body.appendChild(input);
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.pointerDown(input, { pointerType: 'mouse', pointerId: 1, button: 1, buttons: 4, clientX: 100, clientY: 80 });
+    fireEvent.pointerMove(doc.body, { pointerType: 'mouse', pointerId: 1, buttons: 4, clientX: 160, clientY: 120 });
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    expect(doc.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+  });
+
+  it.each(['default', 'pointer', 'text'])('does not start panning from a %s cursor', (cursor) => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const iframe = container.querySelector('iframe')!;
+    const target = iframe.contentDocument!.createElement('div');
+    target.style.cursor = cursor;
+    iframe.contentDocument!.body.appendChild(target);
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.pointerDown(target, { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 100, clientY: 80 });
+    fireEvent.pointerMove(target, { pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 160, clientY: 120 });
+    fireEvent.pointerMove(target, { pointerType: 'pen', pointerId: 4, buttons: 1, clientX: 160, clientY: 120 });
+    fireEvent.pointerUp(target, { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 0 });
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+  });
+
+  it.each([{ embed: true }, { fit: true, navigationEnabled: false }, { svgMode: true }])('leaves native wheel behavior alone when hand navigation is unavailable: %j', (mode) => {
+    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} {...mode} />);
+    const event = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    act(() => container.querySelector('iframe')!.contentDocument!.body.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('does not carry desktop gesture zoom into the mobile SVG preview', () => {
+    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
+    act(() => window.dispatchEvent(new MessageEvent('message', {
+      source: container.querySelector('iframe')!.contentWindow,
+      data: { type: 'contentSize', width: 800, height: 600 },
+    })));
+    fireEvent.wheel(getByTestId('preview-viewport'), { deltaY: -Math.log(2) / 0.002 });
+    expect(container.querySelector('iframe')!.style.transform).toBe('translate(0px, 0px) scale(2)');
+    rerender(<PreviewFrame {...props} svgMode />);
+    expect(container.querySelector('iframe')!.style.transform).toBe('');
+    rerender(<PreviewFrame {...props} />);
+    expect(container.querySelector('iframe')!.style.transform).toBe('translate(0px, 0px) scale(2)');
   });
 
   it('editor zoom: present (fit) mode ignores the editor zoom', () => {
@@ -436,8 +831,36 @@ describe('PreviewFrame', () => {
     expect(iframe.className).toContain('h-full');
   });
 
+  it('inherits hand navigation in Present and restores the editor camera on Exit', () => {
+    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
+    const iframe = container.querySelector('iframe')!;
+    const viewport = getByTestId('preview-viewport');
+    const body = iframe.contentDocument!.body;
+    const delta = -Math.log(2) / 0.002;
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
+    fireEvent.wheel(viewport, { clientX: 100, clientY: 50, deltaY: delta });
+    const editorCamera = iframe.style.transform;
+    expect(editorCamera).toBe('translate(-100px, -50px) scale(2)');
+
+    rerender(<PreviewFrame {...props} fit />);
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    fireEvent.pointerDown(body, { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 40, clientY: 30 });
+    fireEvent.pointerMove(body, { pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 70, clientY: 50 });
+    fireEvent.pointerUp(body, { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 0 });
+    expect(iframe.style.transform).toBe('translate(30px, 20px) scale(1)');
+    fireEvent.wheel(viewport, { clientX: 200, clientY: 100, deltaY: delta });
+    expect(iframe.style.transform).toBe('translate(-140px, -60px) scale(2)');
+
+    rerender(<PreviewFrame {...props} />);
+    expect(iframe.style.transform).toBe(editorCamera);
+    rerender(<PreviewFrame {...props} fit />);
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    expect(container.querySelector('iframe')).toBe(iframe);
+  });
+
   // PHASE 2 fit: when `fit` AND a contentSize arrives, the iframe is sized to its
-  // natural px and gets a `transform: scale(...)`. In jsdom ResizeObserver is an
+  // natural px and gets a centered camera transform. In jsdom ResizeObserver is an
   // inert stub and the wrapper has no layout (clientWidth 0) → the guarded measure
   // falls back to scale(1). Proves the message is HONORED in non-embed fit mode.
   it('in fit mode: contentSize sizes the iframe to natural px + applies a centered transform (RO-absent fallback = scale 1)', () => {
@@ -449,16 +872,14 @@ describe('PreviewFrame', () => {
     });
     expect(iframe.style.width).toBe('400px');
     expect(iframe.style.height).toBe('300px');
-    expect(iframe.style.transform).toBe('scale(1)');
-    expect(iframe.style.transformOrigin).toBe('center center');
+    expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
+    expect(iframe.style.transformOrigin).toBe('0 0');
   });
 
-  // DISCRIMINATING: proves the fit MATH, not just that some transform got applied.
-  // Mock a real ResizeObserver that fires synchronously on observe(), with a wrapper
-  // measuring 200×150 against a 400×300 diagram → scale = min(200/400, 150/300, 1)
-  // = min(0.5, 0.5, 1) = 0.5. A broken min() (e.g. dropping a term or the cap) yields
-  // a different number and fails here.
-  it('in fit mode: computes scale < 1 when the wrapper is smaller than the content', () => {
+  it.each([
+    { width: 400, height: 200, scale: 0.5 },
+    { width: 2000, height: 1000, scale: 0.1 },
+  ])('centers a fitted $width×$height diagram and zooms smoothly from scale $scale', ({ width, height, scale }) => {
     const observed: Element[] = [];
     class FakeRO {
       constructor(private cb: ResizeObserverCallback) {}
@@ -475,14 +896,18 @@ describe('PreviewFrame', () => {
     const prev = globalThis.ResizeObserver;
     globalThis.ResizeObserver = FakeRO as unknown as typeof ResizeObserver;
     try {
-      const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} fit />);
+      const { container, getByTestId } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} fit />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
       act(() => {
-        window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 400, height: 300 } }));
+        window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width, height } }));
       });
       expect(observed.length).toBeGreaterThan(0);
-      expect(iframe.style.transform).toBe('scale(0.5)');
+      expect(iframe.style.transform).toBe(`translate(0px, 25px) scale(${scale})`);
+      fireEvent.wheel(getByTestId('preview-viewport'), { clientX: 100, clientY: 75, deltaY: -Math.log(2) / 0.002 });
+      expect(iframe.style.transform).toBe(`translate(-100px, -25px) scale(${scale * 2})`);
+      fireEvent.wheel(getByTestId('preview-viewport'), { clientX: 100, clientY: 75, deltaY: Math.log(2) / 0.002 });
+      expect(iframe.style.transform).toBe(`translate(0px, 25px) scale(${scale})`);
     } finally {
       globalThis.ResizeObserver = prev;
     }
@@ -501,7 +926,7 @@ describe('PreviewFrame', () => {
         window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 400, height: 300 } }));
       });
       expect(iframe.style.width).toBe('400px');
-      expect(iframe.style.transform).toBe('scale(1)');
+      expect(iframe.style.transform).toBe('translate(0px, 0px) scale(1)');
     } finally {
       globalThis.ResizeObserver = prev;
     }

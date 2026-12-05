@@ -5,7 +5,7 @@ import { Tooltip } from '../../ui';
 // RendererHeader — the toolbar at the top of the floating preview card. Pure and
 // presentational: no store access. Left: the page tabs slot. Right: Download,
 // optional Refresh, then the zoom group (fit width, fit height, fit diagram,
-// zoom out, current zoom, zoom in).
+// hand tool, zoom out, current zoom, zoom in).
 //
 // Every control renders only when its handler is supplied, so the toolbar never
 // shows a dead control. Present lives in the app header only.
@@ -21,6 +21,11 @@ export interface RendererHeaderProps {
    * (auto-preview ON, the 99% case) is unchanged and shows no extra control.
    */
   onRefresh?(): void;
+  /** Toggle drag-to-pan and cursor-centered wheel zoom. */
+  handTool?: {
+    enabled: boolean;
+    onToggle(): void;
+  };
   /** Zoom controls. The zoom group renders only when `zoom` is supplied. */
   zoom?: {
     label: string;
@@ -35,20 +40,24 @@ export interface RendererHeaderProps {
 
 function ToolButton({
   label,
+  hint,
   appearance = 'light',
   testId,
   onClick,
+  pressed,
   children,
 }: {
   label: string;
+  hint?: string;
   appearance?: Appearance;
   testId: string;
   onClick(): void;
+  pressed?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Tooltip surface={appearance} label={label}>
-      <button type="button" aria-label={label} data-testid={testId} onClick={() => onClick()} className="editor-tool-button">
+    <Tooltip surface={appearance} label={hint ?? label}>
+      <button type="button" aria-label={label} aria-pressed={pressed} data-testid={testId} onClick={() => onClick()} className="editor-tool-button">
         {children}
       </button>
     </Tooltip>
@@ -67,7 +76,7 @@ const iconProps = {
   'aria-hidden': true,
 };
 
-export function RendererHeader({ appearance = 'light', pageTabs, onDownload, onRefresh, zoom }: RendererHeaderProps) {
+export function RendererHeader({ appearance = 'light', pageTabs, onDownload, onRefresh, handTool, zoom }: RendererHeaderProps) {
   return (
     <div className="editor-renderer-header">
       <div className="editor-renderer-tabs">{pageTabs}</div>
@@ -118,6 +127,14 @@ export function RendererHeader({ appearance = 'light', pageTabs, onDownload, onR
                 <rect x="9" y="9" width="6" height="6" rx="1" />
               </svg>
             </ToolButton>
+            {handTool && (
+              <ToolButton appearance={appearance} label="Hand tool" hint="Hand tool · Hold middle mouse button to pan temporarily. Scroll to zoom in or out." testId="renderer-hand-tool" pressed={handTool.enabled} onClick={handTool.onToggle}>
+                <svg {...iconProps}>
+                  <path d="M18 11V7a2 2 0 0 0-4 0v1M14 10V5a2 2 0 0 0-4 0v5M10 9.5V7a2 2 0 0 0-4 0v9" />
+                  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-1.3-6-3l-3.6-4.8a2 2 0 0 1 3.2-2.4L7 15" />
+                </svg>
+              </ToolButton>
+            )}
             <span className="editor-zoom-gap" aria-hidden="true" />
             <ToolButton appearance={appearance} label="Zoom out" testId="renderer-zoom-out" onClick={zoom.onZoomOut}>
               <svg {...iconProps}>

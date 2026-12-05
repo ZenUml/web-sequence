@@ -1,6 +1,7 @@
 // Editor preview zoom. @zenuml/core 4.7.x exposes no public zoom API (its
 // zoomIn/zoomOut live on an internal React ref), so zoom is applied app-side by
-// scaling the preview iframe. Fit modes stay "sticky": they re-evaluate when the
+// a desktop camera or zooming mobile content inside the preview iframe.
+// Native scrollbars remain in an unscaled viewport. Fit modes re-evaluate when the
 // diagram or the preview card changes size.
 
 export type PreviewZoom =
@@ -26,7 +27,7 @@ export function clampZoom(scale: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
 }
 
-// Resolve a zoom mode to the scale applied to the iframe. Unknown or zero sizes
+// Resolve a zoom mode to the diagram scale. Unknown or zero sizes
 // (before the first render, or in jsdom) resolve fit modes to 1.
 export function resolveZoom(zoom: PreviewZoom, content: Size | null, viewport: Size | null): number {
   if (zoom.kind === 'manual') return clampZoom(zoom.scale);

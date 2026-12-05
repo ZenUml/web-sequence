@@ -363,6 +363,11 @@ body {
   background: var(--editor-press);
 }
 
+.editor-hifi-shell .editor-tool-button[aria-pressed='true'] {
+  background: var(--editor-press);
+  color: var(--editor-link);
+}
+
 /* ---- Header (56px; buttons 36px) ---------------------------------------- */
 .editor-hifi-shell .editor-hifi-header {
   display: flex;
@@ -574,6 +579,8 @@ body {
    apply). The default `ink` theme reads --code-* and so matches this surface. */
 .editor-hifi-shell .editor-source-stack .cm-editor {
   height: 100%;
+  /* Keep the raised gutters and card border below page-level overlays. */
+  isolation: isolate;
 }
 
 /* Light: the code sits on a white card inside the gray frame, like the preview
