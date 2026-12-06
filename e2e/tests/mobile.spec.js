@@ -5,8 +5,8 @@
 //   - Layout.tsx drops split.js and shows a single pane with a segmented
 //     Edit | Preview control (layout-tab-edit / layout-tab-preview); the inactive
 //     pane (editor-region / preview-region) is hidden via Tailwind `hidden`.
-//   - AppRoot passes svgMode={isMobile && !fullscreen} to PreviewFrame, so the
-//     mobile non-fullscreen preview renders @zenuml/core's NATIVE vector SVG into
+//   - AppRoot passes svgMode={touchPreview && !fullscreen} to PreviewFrame, so a
+//     touch phone's non-fullscreen preview renders @zenuml/core's NATIVE SVG into
 //     a #svg-mount container (fit-to-width, width:100%) instead of the fixed-px
 //     HTML diagram in #mounting-point (which overflows a phone viewport).
 //   - The header action buttons (Share / Present) collapse to icon-only below md:
@@ -18,11 +18,14 @@
 //
 // Covers the gap-plan MOBILE cases: PRV-5, MOB-1, MOB-3, MOB-4. Pure browser /
 // no backend — runs in the staging gate signed-out. We force a phone viewport
-// (~390x844) with page.setViewportSize so useIsMobile resolves true.
+// (~390x844) with page.setViewportSize and a coarse touch pointer. A narrow
+// desktop viewport deliberately keeps interactive HTML and hand navigation.
 
 import { test, expect } from '@playwright/test';
 import { suppressOneTimeModals } from './helpers/onetime';
 import { openEditor } from './helpers/hub';
+
+test.use({ hasTouch: true });
 
 // Deployed sites (staging/prod via PW_BASE_URL) load third-party analytics/CDN
 // scripts that throw uncaught errors we don't own; treat those as noise. Genuine
@@ -152,6 +155,7 @@ test('PRV-5: mobile non-fullscreen preview renders native SVG (fit-to-width), no
   // Preview pane (mobile single-pane: the preview must be the active tab to view it).
   await typeDsl(page, 'MobAlice\nMobBob\nMobAlice->MobBob: SvgRenderTest');
   await page.locator('[data-testid="layout-tab-preview"]').click();
+  await expect(page.getByTestId('renderer-hand-tool')).toHaveCount(0);
 
   const frame = page.frameLocator('[data-testid="preview-iframe"]');
 
