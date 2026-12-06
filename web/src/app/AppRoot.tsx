@@ -53,7 +53,7 @@ import { useLibraryReader } from '../components/library/useLibraryReader';
 // M04 — subscription / settings / modals / analytics
 import { useSubscription } from '../hooks/useSubscription';
 import { useAnalytics } from '../hooks/useAnalytics';
-import { useIsMobile } from '../hooks/useMediaQuery';
+import { useIsMobile, useMediaQuery } from '../hooks/useMediaQuery';
 import { usePaddle, type CheckoutPlanType } from '../hooks/usePaddle';
 import { isImportOverFileLimit, isOverFileLimit, limitFor } from '../domain/planLimit';
 import { isPlus } from '../domain/plan';
@@ -181,11 +181,21 @@ export function AppRoot() {
   // effective scale reported back by PreviewFrame, shown as the zoom label.
   const [previewZoom, setPreviewZoom] = useState<PreviewZoom>(ACTUAL_SIZE);
   const [zoomScale, setZoomScale] = useState(1);
-  // Mobile (≤767px) renders the preview as the native vector SVG (fit-to-width) instead
-  // of the fixed-px HTML diagram, which overflows a phone viewport. Present/fullscreen
-  // keeps the HTML scale-to-fit-both-axes path (a deliberate "show it big" view), so SVG
-  // mode is the non-fullscreen mobile editor preview only.
+  // Read synchronously so the first frame already reflects this browser's choice.
+  const [handToolEnabled, setHandToolEnabled] = useState(() => {
+    try { return window.localStorage.getItem(LS_KEYS.previewHandToolEnabled) === 'true'; }
+    catch { return false; }
+  });
+  useEffect(() => {
+    try { window.localStorage.setItem(LS_KEYS.previewHandToolEnabled, JSON.stringify(handToolEnabled)); }
+    catch { /* Keep the in-session choice usable when browser storage is unavailable. */ }
+  }, [handToolEnabled]);
+  const [temporaryHandTool, setTemporaryHandTool] = useState(false);
+  // Touch phones use fit-to-width SVG. A narrow desktop/browser side panel still
+  // needs the interactive HTML preview and mouse navigation controls.
   const isMobile = useIsMobile();
+  const coarsePointer = useMediaQuery('(pointer: coarse)');
+  const touchPreview = isMobile && coarsePointer;
   const setActivePanel = useUiStore((s) => s.setActivePanel);
 
   // M04: single-modal state + open/close. Login modal is separate shared state so
@@ -1667,16 +1677,20 @@ export function AppRoot() {
                 <RendererHeader
                   appearance={settings.appearance}
                   onDownload={openExport}
-                  // Zoom applies to the desktop HTML preview. The mobile SVG preview
+                  handTool={touchPreview ? undefined : {
+                    enabled: handToolEnabled || temporaryHandTool,
+                    onToggle: () => setHandToolEnabled((enabled) => !enabled),
+                  }}
+                  // Zoom applies to the interactive HTML preview. The touch SVG preview
                   // already fits its width natively, so it shows no zoom group.
-                  zoom={isMobile ? undefined : {
+                  zoom={touchPreview ? undefined : {
                     label: formatZoom(zoomScale),
                     onFitWidth: () => setPreviewZoom({ kind: 'fit-width' }),
                     onFitHeight: () => setPreviewZoom({ kind: 'fit-height' }),
                     onFitDiagram: () => setPreviewZoom({ kind: 'fit' }),
                     onZoomOut: () => setPreviewZoom(zoomOut(zoomScale)),
                     onZoomIn: () => setPreviewZoom(zoomIn(zoomScale)),
-                    onActualSize: () => setPreviewZoom(ACTUAL_SIZE),
+                    onActualSize: () => setPreviewZoom({ ...ACTUAL_SIZE }),
                   }}
                   // #824: surface a manual Refresh ONLY when auto-preview is off, so the
                   // default UI (auto-preview on) is unchanged. Forces a one-shot render.
@@ -1705,8 +1719,10 @@ export function AppRoot() {
                   // Dark appearance renders the diagram with core's native dark theme;
                   // ExportDialog reads the same theme from the export snapshot.
                   theme={previewTheme}
-                  zoom={isMobile ? ACTUAL_SIZE : previewZoom}
+                  zoom={touchPreview ? ACTUAL_SIZE : previewZoom}
                   onZoomChange={setZoomScale}
+                  navigationEnabled={handToolEnabled}
+                  onTemporaryHandToolChange={setTemporaryHandTool}
                   // #824: gate the debounced auto re-render on the Settings toggle. When
                   // OFF, edits don't re-render until the manual Refresh control fires.
                   autoPreview={settings.autoPreview}
@@ -1716,8 +1732,8 @@ export function AppRoot() {
                   onExitPresentation={() => {
                     if (useUiStore.getState().fullscreen) useUiStore.getState().toggleFullscreen();
                   }}
-                  // Mobile editor preview: native SVG fit-to-width (see isMobile above).
-                  svgMode={isMobile && !fullscreen}
+                  // Touch phone preview: native SVG fit-to-width.
+                  svgMode={touchPreview && !fullscreen}
                   stickyOffset={stickyOffset}
                   onCodeChange={handlePreviewCodeChange}
                   onConsole={(e) => setConsoleEntries((prev) => [...prev, e])}

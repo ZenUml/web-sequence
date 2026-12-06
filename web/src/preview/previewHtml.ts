@@ -7,6 +7,7 @@ import zenumlUrl from '@zenuml/core/dist/zenuml?url';
 // <script src=...> on the same `?url` rail as zenumlUrl is `'self'`-compliant in
 // both web and extension contexts.
 import bootstrapUrl from './previewBootstrap.runtime.js?url';
+import inlineEditingCss from './inlineEditing.css?inline';
 import type { RenderOptions } from './previewProtocol';
 
 // The fixed ZenUML mount structure (ported from legacy computes.js). The DSL is
@@ -58,6 +59,7 @@ export function getCompleteHtml(parts: PreviewParts = {}): string {
 <head>
 <meta charset="UTF-8" />
 <style id="zenuml-host-backing">html,body{background:transparent}</style>
+<style id="zenuml-inline-editing">${inlineEditingCss}</style>
 <style id="zenumlstyle"></style>
 ${embedStyle}</head>
 <body data-clarity-mask="true">

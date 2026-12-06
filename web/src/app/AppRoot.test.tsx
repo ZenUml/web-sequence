@@ -313,6 +313,50 @@ describe('AppRoot', () => {
     expect(container.querySelector('[data-testid="console"]')).toBeTruthy();
   });
 
+  it.each([
+    { stored: 'true', enabled: true },
+    { stored: 'false', enabled: false },
+    { stored: null, enabled: false },
+    { stored: 'invalid', enabled: false },
+  ])('restores Hand tool from $stored as $enabled and persists toggles across remounts', async ({ stored, enabled }) => {
+    if (stored !== null) window.localStorage.setItem(LS_KEYS.previewHandToolEnabled, stored);
+    const { unmount } = render(<AppRoot />);
+    const handTool = await screen.findByTestId('renderer-hand-tool');
+    expect(handTool).toHaveAttribute('aria-pressed', String(enabled));
+    await userEvent.click(handTool);
+    expect(handTool).toHaveAttribute('aria-pressed', String(!enabled));
+    expect(window.localStorage.getItem(LS_KEYS.previewHandToolEnabled)).toBe(JSON.stringify(!enabled));
+    unmount();
+    render(<AppRoot />);
+    expect(await screen.findByTestId('renderer-hand-tool')).toHaveAttribute('aria-pressed', String(!enabled));
+  });
+
+  it('highlights Hand tool only while the middle button is held without changing its saved preference', async () => {
+    window.localStorage.setItem(LS_KEYS.previewHandToolEnabled, 'false');
+    const { container } = render(<AppRoot />);
+    const handTool = await screen.findByTestId('renderer-hand-tool');
+    const iframe = container.querySelector('iframe')!;
+    const viewport = screen.getByTestId('preview-viewport');
+    expect(handTool).toHaveAttribute('aria-pressed', 'false');
+    act(() => iframe.contentDocument!.body.dispatchEvent(new PointerEvent('pointerdown', {
+      pointerType: 'mouse', pointerId: 1, button: 1, buttons: 4, bubbles: true, cancelable: true,
+    })));
+    expect(handTool).toHaveAttribute('aria-pressed', 'true');
+    expect(viewport.style.cursor).toBe('grabbing');
+    expect(iframe.style.cursor).toBe('grabbing');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    expect(iframe.contentDocument!.documentElement).toHaveAttribute('data-preview-dragging');
+    expect(window.localStorage.getItem(LS_KEYS.previewHandToolEnabled)).toBe('false');
+    act(() => iframe.contentDocument!.body.dispatchEvent(new PointerEvent('pointerup', {
+      pointerType: 'mouse', pointerId: 1, button: 1, buttons: 0, bubbles: true,
+    })));
+    expect(handTool).toHaveAttribute('aria-pressed', 'false');
+    expect(viewport.style.cursor).toBe('');
+    expect(document.querySelector('[data-preview-hand-cursor]')).toBeNull();
+    expect(iframe.contentDocument!.documentElement.hasAttribute('data-preview-dragging')).toBe(false);
+    expect(window.localStorage.getItem(LS_KEYS.previewHandToolEnabled)).toBe('false');
+  });
+
   it('Present enters fullscreen (Present is the header entry point now)', async () => {
     const { getByTestId } = render(<AppRoot />);
     await screen.findByTestId('header-present');

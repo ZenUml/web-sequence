@@ -67,6 +67,20 @@ describe('RendererHeader', () => {
     expect(names).toEqual(['Fit to width', 'Fit to height', 'Fit diagram', 'Zoom out', 'Zoom 100%. Reset to 100%', 'Zoom in']);
   });
 
+  it('places the hand toggle after Fit diagram and exposes its enabled state', () => {
+    const onToggle = vi.fn();
+    const props = { pageTabs: null, zoom: zoomHandlers(), handTool: { enabled: true, onToggle } };
+    const { rerender } = render(<RendererHeader {...props} />);
+    const button = screen.getByRole('button', { name: 'Hand tool', pressed: true });
+    const buttons = Array.from(screen.getByRole('group', { name: 'Zoom' }).querySelectorAll<HTMLElement>('button'));
+    expect(buttons.indexOf(button)).toBe(buttons.indexOf(screen.getByTestId('renderer-fit')) + 1);
+    expect(buttons.indexOf(button)).toBe(buttons.indexOf(screen.getByTestId('renderer-zoom-out')) - 1);
+    fireEvent.click(button);
+    expect(onToggle).toHaveBeenCalledOnce();
+    rerender(<RendererHeader {...props} handTool={{ enabled: false, onToggle }} />);
+    expect(screen.getByRole('button', { name: 'Hand tool', pressed: false })).toBe(button);
+  });
+
   it('renders Download only when a handler is provided', () => {
     const onDownload = vi.fn();
     setup({ onDownload });

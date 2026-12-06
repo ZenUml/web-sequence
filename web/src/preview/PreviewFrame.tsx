@@ -5,6 +5,7 @@ import { PREVIEW_DEBOUNCE } from '../config/constants';
 import { detectFromEnv } from '../app/runtimeMode';
 import { ACTUAL_SIZE, resolveZoom, type PreviewZoom, type Size } from './previewZoom';
 import { documentPaletteFor } from './documentPalette';
+import { usePreviewNavigation } from './usePreviewNavigation';
 
 export interface PreviewHandle {
   getPng(): Promise<string | null>;
@@ -58,11 +59,15 @@ export interface PreviewFrameProps {
   svgMode?: boolean;
   /**
    * Editor-mode zoom (ignored in embed and present modes). Applied app-side by
-   * scaling the iframe; see previewZoom.ts. Default: actual size.
+   * scaling the desktop camera, or its content on mobile. Default: actual size.
    */
   zoom?: PreviewZoom;
+  /** Enable persistent hand gestures. Holding the middle mouse button is temporary. */
+  navigationEnabled?: boolean;
   /** Reports the effective editor-mode scale whenever it changes. */
   onZoomChange?(scale: number): void;
+  /** Reports the temporary middle-button override without changing preferences. */
+  onTemporaryHandToolChange?(active: boolean): void;
   onCodeChange?: (code: string) => void;
   onConsole?: (entry: { level: string; args: string[] }) => void;
   onError?: (message: string) => void;
@@ -70,7 +75,7 @@ export interface PreviewFrameProps {
 }
 
 export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(function PreviewFrame(
-  { code, css, stickyOffset, theme = 'theme-default', autoPreview = true, embed, fit = false, svgMode = false, readOnly = false, zoom = ACTUAL_SIZE, onZoomChange, onCodeChange, onConsole, onError, onExitPresentation },
+  { code, css, stickyOffset, theme = 'theme-default', autoPreview = true, embed, fit = false, svgMode = false, readOnly = false, zoom = ACTUAL_SIZE, navigationEnabled = true, onZoomChange, onTemporaryHandToolChange, onCodeChange, onConsole, onError, onExitPresentation },
   ref,
 ) {
   // Self-determine embed from the runtime mode (same source AppRoot reads) so the
@@ -83,12 +88,14 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(false);
+  const contentZoomRef = useRef(1);
   // Iframe natural content size reported via 'contentSize' message, in ALL modes.
   // null = no report yet (iframe uses h-full / default width during initial load).
   // - embed: drives the explicit shrink-wrap px style (byte-identical to before).
   // - fit (present): drives the scale-to-fit transform.
-  // - editor (neither): stored but not applied (stays h-full w-full).
+  // - desktop editor: sizes the canvas so panning can reveal the whole diagram.
   const [contentSize, setContentSize] = useState<{ width: number; height: number } | null>(null);
+  const [frameViewport, setFrameViewport] = useState<Size | null>(null);
   // Present-mode fit scale. 1 = no down-scale (also the safe fallback when the
   // wrapper has no measurable size or ResizeObserver is unavailable).
   const [fitScale, setFitScale] = useState(1);
@@ -107,8 +114,8 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   participantStyleEditingRef.current = !embedMode && !fit && !svgMode && !readOnly;
   const presentingRef = useRef(false);
   presentingRef.current = fit && !embedMode;
-  const cbRef = useRef({ onCodeChange, onConsole, onError, onExitPresentation });
-  cbRef.current = { onCodeChange, onConsole, onError, onExitPresentation };
+  const cbRef = useRef({ onCodeChange, onConsole, onError, onExitPresentation, onTemporaryHandToolChange });
+  cbRef.current = { onCodeChange, onConsole, onError, onExitPresentation, onTemporaryHandToolChange };
   // Build srcdoc ONCE with an EMPTY style; css is pushed via updateCss after
   // `ready` (and on subsequent css changes) rather than baked into the document.
   // The embed chrome-suppression CSS IS baked here (not via updateCss) so there is
@@ -180,6 +187,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
           // @zenuml bundle fired `ready` (e.g. async-transpiled SCSS/LESS) is not
           // dropped — the empty initial <style> would otherwise stay empty.
           post({ type: 'updateCss', css: cssRef.current });
+          post({ type: 'updateZoom', scale: contentZoomRef.current });
           break;
         case 'rendered':
           // Ack for acknowledged render delivery: the iframe applied this token's render,
@@ -212,8 +220,12 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
           // Store the diagram's natural content size (width × height) in ALL modes.
           // embed: shrink-wraps the iframe (card wrapper in AppRoot supplies max-w /
           // max-h + overflow-auto so an oversized diagram scrolls). fit: feeds the
-          // scale-to-fit transform. editor: stored but never applied to the iframe.
+          // scale-to-fit transform. desktop editor: sizes the pannable canvas.
           setContentSize({ width: msg.width, height: msg.height });
+          if (msg.viewport && msg.viewport.width > 0 && msg.viewport.height > 0) {
+            const available = msg.viewport;
+            setFrameViewport((previous) => previous?.width === available.width && previous.height === available.height ? previous : available);
+          }
           break;
       }
     }
@@ -288,12 +300,11 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
     return () => ro.disconnect();
   }, [fit, contentSize]);
 
-  // Editor-mode zoom: track the wrapper (viewport) size so fit modes stay current
-  // as the card resizes or the split is dragged. Feature-detected like present fit.
+  // Track the viewport for editor fit modes and the centered presentation camera.
   const [viewport, setViewport] = useState<Size | null>(null);
   const editorZoomActive = !embedMode && !fit;
   useEffect(() => {
-    if (!editorZoomActive) return;
+    if (embedMode) return;
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     const measure = () => {
@@ -306,9 +317,33 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
     const ro = new ResizeObserver(measure);
     ro.observe(wrapper);
     return () => ro.disconnect();
-  }, [editorZoomActive]);
+  }, [embedMode, fit]);
   const effectiveZoom: PreviewZoom = svgMode && !renderSvg ? { kind: 'fit-width' } : zoom;
-  const zoomScale = editorZoomActive ? resolveZoom(effectiveZoom, contentSize, viewport) : 1;
+  const navigationActive = editorZoomActive && !svgMode;
+  const navigation = usePreviewNavigation(wrapperRef, iframeRef, navigationActive, effectiveZoom, resolveZoom(effectiveZoom, contentSize, svgMode ? frameViewport ?? viewport : viewport), navigationEnabled);
+  // Keep editor and presentation cameras independent: each entry to Present
+  // starts fitted and centered, while Exit restores the editor's previous view.
+  const presentationActive = fit && !embedMode && !svgMode;
+  const presentationZoom = useMemo<PreviewZoom>(() => ({ kind: 'manual', scale: fitScale }),
+    [fit, fitScale, contentSize?.width, contentSize?.height, viewport?.width, viewport?.height]);
+  const presentationOffset = contentSize && viewport && viewport.width > 0 && viewport.height > 0
+    ? { x: (viewport.width - contentSize.width * fitScale) / 2, y: (viewport.height - contentSize.height * fitScale) / 2 }
+    : { x: 0, y: 0 };
+  const presentation = usePreviewNavigation(wrapperRef, iframeRef, presentationActive, presentationZoom, fitScale, navigationEnabled, presentationOffset);
+  const cameraActive = navigationActive || presentationActive;
+  const camera = presentationActive ? presentation : navigation;
+  useEffect(() => {
+    cbRef.current.onTemporaryHandToolChange?.(camera.temporaryActive);
+    return () => cbRef.current.onTemporaryHandToolChange?.(false);
+  }, [camera.temporaryActive]);
+  const zoomScale = editorZoomActive ? navigation.scale : 1;
+  // Desktop scrollbars belong to the unscaled host viewport. Mobile keeps its
+  // iframe at viewport size and zooms only the content, never native scrollbars.
+  const contentZoom = editorZoomActive && svgMode ? zoomScale : 1;
+  contentZoomRef.current = contentZoom;
+  useEffect(() => {
+    if (readyRef.current) post({ type: 'updateZoom', scale: contentZoom });
+  }, [contentZoom]);
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
   useEffect(() => {
@@ -349,6 +384,9 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
       title="ZenUML preview"
       srcDoc={srcdoc}
       className={className}
+      // Camera frames must never own scrollbars: a transform would magnify them.
+      // Core's viewport detectors can also outlive a presentation resize.
+      scrolling={!embedMode && (fit || !svgMode) ? 'no' : undefined}
       // A dark host color-scheme with a default-scheme srcdoc makes Chromium
       // composite an opaque white iframe canvas even when both backgrounds
       // compute as transparent. Keep the embedded canvas transparent too.
@@ -368,44 +406,60 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
       : iframeEl('h-full w-full border-0');
   }
 
-  // NON-EMBED: keep a STABLE DOM shape (wrapper > iframe) across the editor↔present
+  // NON-EMBED: keep a STABLE DOM shape (viewport > canvas > iframe) across editor↔present
   // transition so toggling `fit` never remounts the iframe (which would reload the
   // heavy @zenuml bundle and lose render state). The wrapper is what the
   // ResizeObserver measures in fit mode.
-  //  - present fit (fit && contentSize known): iframe sized to natural px + scaled to
-  //    fit, centred. overflow-hidden clips any sub-pixel rounding.
-  //  - editor (else): iframe fills the wrapper h-full w-full at actual size. Other
-  //    zoom levels size the iframe to wrapper/scale and scale it back up from the
-  //    top-left corner, so the diagram scrolls inside the iframe at any zoom and
-  //    pointer input maps through the transform.
+  // Editor and Present both use a natural-size canvas with a host-owned camera.
+  // Present starts fitted and centered; its hand gestures inherit the toggle.
   const presenting = fit && contentSize !== null;
-  const zoomed = !presenting && zoomScale !== 1;
+  const cameraWidth = contentSize ? Math.max(contentSize.width, (viewport?.width ?? 0) / camera.scale) : 0;
+  const cameraHeight = contentSize ? Math.max(contentSize.height, (viewport?.height ?? 0) / camera.scale) : 0;
   return (
     <div
       ref={wrapperRef}
+      data-testid="preview-viewport"
+      style={cameraActive && (navigationEnabled || camera.dragging) ? { cursor: camera.dragging ? 'grabbing' : 'grab', touchAction: 'none' } : undefined}
+      onWheelCapture={(event) => {
+        // Reserve browser zoom gestures before local canvas wheel handlers run.
+        // Do not preventDefault: Ctrl/Cmd+wheel must keep its browser behavior.
+        if (event.ctrlKey || event.metaKey) event.stopPropagation();
+      }}
       className={
-        presenting
-          ? 'h-full w-full flex items-center justify-center overflow-hidden'
-          : zoomed
+        navigationActive
+          ? 'relative h-full w-full overflow-auto'
+          : cameraActive
             ? 'relative h-full w-full overflow-hidden'
-            : 'h-full w-full'
+            : presenting
+              ? 'h-full w-full flex items-center justify-center overflow-hidden'
+              : 'h-full w-full'
       }
     >
-      {presenting
-        ? iframeEl('border-0', {
-            width: `${contentSize.width}px`,
-            height: `${contentSize.height}px`,
-            transform: `scale(${fitScale})`,
-            transformOrigin: 'center center',
-          })
-        : zoomed
+      {/* Clip the iframe's untransformed layout box; only the visible camera
+          bounds should determine native scroll ranges, including zoom < 100%. */}
+      <div
+        className="relative h-full w-full overflow-hidden"
+        style={navigationActive && contentSize !== null ? {
+          width: `${Math.max(viewport?.width ?? 0, camera.offset.x + cameraWidth * camera.scale)}px`,
+          height: `${Math.max(viewport?.height ?? 0, camera.offset.y + cameraHeight * camera.scale)}px`,
+        } : undefined}
+      >
+        {cameraActive && contentSize !== null
           ? iframeEl('absolute left-0 top-0 border-0', {
-              width: `${100 / zoomScale}%`,
-              height: `${100 / zoomScale}%`,
-              transform: `scale(${zoomScale})`,
+              width: `${presentationActive ? contentSize.width : cameraWidth}px`,
+              height: `${presentationActive ? contentSize.height : cameraHeight}px`,
+              transform: `translate(${camera.offset.x}px, ${camera.offset.y}px) scale(${camera.scale})`,
               transformOrigin: '0 0',
             })
-          : iframeEl('h-full w-full border-0')}
+          : presenting
+            ? iframeEl('shrink-0 border-0', {
+              width: `${contentSize.width}px`,
+              height: `${contentSize.height}px`,
+              transform: `scale(${fitScale})`,
+              transformOrigin: 'center center',
+            })
+            : iframeEl('h-full w-full border-0')}
+      </div>
     </div>
   );
 });

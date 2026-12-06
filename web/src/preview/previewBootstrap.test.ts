@@ -6,6 +6,42 @@ import { describe, it, expect, vi } from 'vitest';
 import BOOTSTRAP from './previewBootstrap.runtime.js?raw';
 
 describe('previewBootstrap.runtime.js', () => {
+  it.each([
+    { ctrlKey: true, cancelable: true },
+    { ctrlKey: true, cancelable: false },
+    { metaKey: true, cancelable: true },
+  ])('reserves modified wheel events inside the iframe for the browser: %j', (modifiers) => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    try {
+      const frame = iframe.contentWindow!;
+      const doc = iframe.contentDocument!;
+      const frameWindow = {
+        addEventListener: (type: string, listener: EventListener, options?: AddEventListenerOptions | boolean) => {
+          if (type === 'wheel') frame.addEventListener(type, listener, options);
+        },
+      };
+      const frameConsole = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((level) => [level, vi.fn()]));
+      new Function('window', 'document', 'parent', 'console', 'requestAnimationFrame', 'ResizeObserver', BOOTSTRAP)(
+        frameWindow, doc, { postMessage: vi.fn() }, frameConsole, vi.fn(), undefined,
+      );
+      // Simulate the document-level canvas navigation installed by the host.
+      const canvasWheel = vi.fn((event: Event) => event.preventDefault());
+      doc.addEventListener('wheel', canvasWheel, { capture: true, passive: false });
+      const event = new WheelEvent('wheel', { deltaY: -120, bubbles: true, ...modifiers });
+      doc.body.dispatchEvent(event);
+
+      expect(canvasWheel).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+      const plainWheel = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+      doc.body.dispatchEvent(plainWheel);
+      expect(canvasWheel).toHaveBeenCalledTimes(1);
+      expect(plainWheel.defaultPrevented).toBe(true);
+    } finally {
+      iframe.remove();
+    }
+  });
+
   it('instantiates the engine on #mounting-point and posts ready', () => {
     expect(BOOTSTRAP).toContain("new window.zenuml.default('#mounting-point', false, initial)");
     expect(BOOTSTRAP).toContain("type: 'ready'");
@@ -27,6 +63,35 @@ describe('previewBootstrap.runtime.js', () => {
     expect(BOOTSTRAP).toContain("'getPng'");
     expect(BOOTSTRAP).toContain("'evalConsole'");
     expect(BOOTSTRAP).toContain("type: 'codeChange'");
+  });
+  it('zooms only diagram content and reports natural sizes with the available viewport', () => {
+    document.body.innerHTML = '<main id="demo"><div id="diagram"><div class="bg-skin-canvas"></div></div></main>';
+    const demo = document.getElementById('demo')!;
+    Object.defineProperty(document.getElementById('diagram'), 'scrollHeight', { value: 600 });
+    Object.defineProperty(document.querySelector('.bg-skin-canvas'), 'scrollWidth', { value: 400 });
+    const listeners: Record<string, (event?: any) => void> = {};
+    const parent = { postMessage: vi.fn() };
+    const frameWindow = { addEventListener: (type: string, listener: (event?: any) => void) => { listeners[type] = listener; } };
+    const frameConsole = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((level) => [level, vi.fn()]));
+    new Function('window', 'document', 'parent', 'console', 'requestAnimationFrame', 'ResizeObserver', BOOTSTRAP)(
+      frameWindow, document, parent, frameConsole, vi.fn(), undefined,
+    );
+    parent.postMessage.mockClear();
+    listeners.message({ source: {}, data: { type: 'updateZoom', scale: 4 } });
+    expect(demo.style.zoom).toBe('');
+    expect(parent.postMessage).not.toHaveBeenCalled();
+    for (const scale of [4, 0.25, 1]) {
+      listeners.message({ source: parent, data: { type: 'updateZoom', scale } });
+      expect(demo.style.zoom).toBe(String(scale));
+      expect(document.documentElement.style.zoom).toBe('');
+      expect(parent.postMessage).toHaveBeenLastCalledWith({
+        type: 'contentSize', width: 416, height: 624,
+        viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight },
+      }, '*');
+    }
+    listeners.message({ source: parent, data: { type: 'updateZoom', scale: -1 } });
+    expect(demo.style.zoom).toBe('1');
+    document.body.innerHTML = '';
   });
   it('passes participant style editing to core and forwards edited DSL to the host', () => {
     const listeners: Record<string, (event?: any) => void> = {};

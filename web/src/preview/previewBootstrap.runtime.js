@@ -39,6 +39,14 @@
     if (event.key === 'Escape') post({ type: 'escape' });
   }, true);
 
+  // Iframe wheel events never reach the host's capture handler. Reserve browser
+  // zoom (including trackpad pinch) before document/canvas navigation sees it.
+  // Propagation can be stopped even when a wheel event is not cancelable; leaving
+  // its default action intact avoids changing both browser and diagram scales.
+  window.addEventListener('wheel', function (event) {
+    if (event.ctrlKey || event.metaKey) event.stopImmediatePropagation();
+  }, { capture: true, passive: true });
+
   // ---- Diagram natural-size measurement ----------------------------------------
   // WIDTH: .bg-skin-canvas.scrollWidth — the DiagramFrame's inline-block root, which
   // shrinks to its content (its block ancestors stretch to the iframe width, so their
@@ -49,7 +57,11 @@
     var contentH = (diagramEl ? diagramEl.scrollHeight : document.documentElement.scrollHeight) + 24;
     var frameRootEl = document.querySelector('.bg-skin-canvas');
     var contentW = (frameRootEl ? frameRootEl.scrollWidth : (diagramEl ? diagramEl.scrollWidth : document.documentElement.scrollWidth)) + 16;
-    post({ type: 'contentSize', width: contentW, height: contentH });
+    // scrollWidth/scrollHeight stay in the diagram's unzoomed CSS pixels. The
+    // viewport excludes native scrollbars so a fit mode does not overflow its
+    // fitted axis when the other axis needs a scrollbar.
+    post({ type: 'contentSize', width: contentW, height: contentH,
+      viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight } });
   }
   // @zenuml/core lays out ASYNCHRONOUSLY after app.render() resolves (React commit +
   // SVG/arrow layout), so a single synchronous measure under-reports larger diagrams —
@@ -66,6 +78,7 @@
       __sizeRO.disconnect();
       var el = document.querySelector('.bg-skin-canvas');
       if (el) __sizeRO.observe(el);
+      __sizeRO.observe(document.documentElement);
     } else {
       var n = 4;
       (function tick() { measureAndPostContentSize(); if (n-- > 0) requestAnimationFrame(tick); })();
@@ -279,6 +292,12 @@
           post({ type: 'error', message: String((err && err.message) || err) });
         }
       })();
+    } else if (msg.type === 'updateZoom') {
+      // Zoom the content, never the iframe: scaling the iframe also magnifies
+      // its native scrollbars (up to 4x in fit-width / fit-height).
+      var demo = document.getElementById('demo');
+      if (demo) demo.style.zoom = String(Number.isFinite(msg.scale) && msg.scale > 0 ? msg.scale : 1);
+      measureAndPostContentSize();
     } else if (msg.type === 'updateCss') {
       var styleEl = document.getElementById('zenumlstyle');
       if (styleEl) styleEl.textContent = msg.css || '';
