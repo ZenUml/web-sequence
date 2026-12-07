@@ -52,14 +52,6 @@ const JS_MODES: Settings['jsMode'][] = [
   'coffeescript',
   'typescript',
 ];
-const CSS_MODES: Settings['cssMode'][] = [
-  'css',
-  'scss',
-  'sass',
-  'less',
-  'stylus',
-  'acss',
-];
 const INDENT_WITH: Settings['indentWith'][] = ['spaces', 'tabs'];
 
 function Section({ children }: { children: string }) {
@@ -354,15 +346,6 @@ export function SettingsModal({
                 options={opts(JS_MODES)}
                 onValueChange={(v) =>
                   onChange('jsMode', v as Settings['jsMode'])
-                }
-              />
-              <SelectRow
-                label="CSS mode"
-                testid="setting-cssMode"
-                value={settings.cssMode}
-                options={opts(CSS_MODES)}
-                onValueChange={(v) =>
-                  onChange('cssMode', v as Settings['cssMode'])
                 }
               />
             </div>

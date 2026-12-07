@@ -53,11 +53,13 @@ describe('SettingsModal', () => {
       'lineWrap', 'autoCloseTags', 'autoComplete',
       'preserveLastCode', 'autoPreview', 'autoSave', 'preserveConsoleLogs',
       'refreshOnResize', 'lightVersion',
-      'htmlMode', 'jsMode', 'cssMode',
+      'htmlMode', 'jsMode',
     ];
     for (const k of keys) {
       expect(screen.getByTestId(`setting-${k}`)).toBeInTheDocument();
     }
+    // Custom CSS was removed, so there is no CSS mode preference control.
+    expect(screen.queryByTestId('setting-cssMode')).not.toBeInTheDocument();
   });
 
   // DISCRIMINATING (adversarial review, finding 2): "Replace new tab page" is an
@@ -206,7 +208,7 @@ describe('SettingsModal', () => {
     expect(scroll.className).toMatch(/max-h-/);
     // Every control row lives inside the scroll container.
     expect(scroll).toContainElement(screen.getByTestId('setting-editorTheme'));
-    expect(scroll).toContainElement(screen.getByTestId('setting-cssMode'));
+    expect(scroll).toContainElement(screen.getByTestId('setting-jsMode'));
     // The title stays outside the scroll container (sticky header).
     const title = screen.getByText('Settings');
     expect(scroll).not.toContainElement(title);

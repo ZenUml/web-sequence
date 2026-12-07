@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { getCompleteHtml } from './previewHtml';
-import { isFrameMessage, type RenderOptions } from './previewProtocol';
+import { isFrameMessage, themeNeedsSvg, type RenderOptions } from './previewProtocol';
 import { PREVIEW_DEBOUNCE } from '../config/constants';
 import { detectFromEnv } from '../app/runtimeMode';
 import { ACTUAL_SIZE, resolveZoom, type PreviewZoom, type Size } from './previewZoom';
@@ -19,14 +19,12 @@ export interface PreviewHandle {
 
 export interface PreviewExportSnapshot {
   code: string;
-  css: string;
   theme: RenderOptions['theme'];
   renderMode: 'html' | 'svg';
 }
 
 export interface PreviewFrameProps {
   code: string;
-  css: string;
   readOnly?: boolean;
   stickyOffset: number;
   /** Native HTML and SVG renderer theme. */
@@ -53,8 +51,8 @@ export interface PreviewFrameProps {
    * @zenuml/core's fixed-px HTML layout overflows the narrow viewport with no reflow.
    * The SVG carries a viewBox and is sized fit-to-width inside the iframe, so the full
    * diagram width is visible by default (tall diagrams scroll vertically; vector stays
-   * crisp at any zoom). Nonempty custom CSS uses fit-width HTML so existing
-   * diagram selectors remain effective; empty CSS keeps native SVG. Default false.
+   * crisp at any zoom). Default false. Template themes (`theme-ws-*`) exist only
+   * in the SVG renderer, so they render native SVG at natural size on desktop too.
    */
   svgMode?: boolean;
   /**
@@ -75,16 +73,15 @@ export interface PreviewFrameProps {
 }
 
 export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(function PreviewFrame(
-  { code, css, stickyOffset, theme = 'theme-default', autoPreview = true, embed, fit = false, svgMode = false, readOnly = false, zoom = ACTUAL_SIZE, navigationEnabled = true, onZoomChange, onTemporaryHandToolChange, onCodeChange, onConsole, onError, onExitPresentation },
+  { code, stickyOffset, theme = 'theme-default', autoPreview = true, embed, fit = false, svgMode = false, readOnly = false, zoom = ACTUAL_SIZE, navigationEnabled = true, onZoomChange, onTemporaryHandToolChange, onCodeChange, onConsole, onError, onExitPresentation },
   ref,
 ) {
   // Self-determine embed from the runtime mode (same source AppRoot reads) so the
   // embed iframe suppresses core chrome without any AppRoot edit. An explicit
   // `embed` prop overrides.
   const embedMode = embed ?? detectFromEnv().isEmbed;
-  // Custom CSS targets the interactive HTML DOM (including the styled templates).
-  // Native SVG has a different structure and cannot apply arbitrary HTML selectors.
-  const renderSvg = svgMode && css.trim().length === 0;
+  // Native SVG: the phone layout, or a template theme only core's SVG renderer draws.
+  const renderSvg = svgMode || themeNeedsSvg(theme);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(false);
@@ -106,19 +103,17 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   // Refs hold the latest values so the `[]`-deps message listener never reads
   // a stale closure (e.g. after a css-driven iframe reload re-fires `ready`).
   const codeRef = useRef(code); codeRef.current = code;
-  const cssRef = useRef(css); cssRef.current = css;
   const stickyRef = useRef(stickyOffset); stickyRef.current = stickyOffset;
   const svgModeRef = useRef(renderSvg); svgModeRef.current = renderSvg;
+  const svgLayoutRef = useRef<'fit-width' | 'natural'>('fit-width'); svgLayoutRef.current = svgMode ? 'fit-width' : 'natural';
   const themeRef = useRef(theme); themeRef.current = theme;
-  const participantStyleEditingRef = useRef(!embedMode && !fit && !svgMode && !readOnly);
-  participantStyleEditingRef.current = !embedMode && !fit && !svgMode && !readOnly;
+  const participantStyleEditingRef = useRef(!embedMode && !fit && !renderSvg && !readOnly);
+  participantStyleEditingRef.current = !embedMode && !fit && !renderSvg && !readOnly;
   const presentingRef = useRef(false);
   presentingRef.current = fit && !embedMode;
   const cbRef = useRef({ onCodeChange, onConsole, onError, onExitPresentation, onTemporaryHandToolChange });
   cbRef.current = { onCodeChange, onConsole, onError, onExitPresentation, onTemporaryHandToolChange };
-  // Build srcdoc ONCE with an EMPTY style; css is pushed via updateCss after
-  // `ready` (and on subsequent css changes) rather than baked into the document.
-  // The embed chrome-suppression CSS IS baked here (not via updateCss) so there is
+  // Build srcdoc ONCE. The embed chrome-suppression CSS is baked here so there is
   // no chrome flash on first paint.
   const initialAppearance = useRef({ theme, palette: documentPaletteFor(theme) });
   const srcdoc = useMemo(() => getCompleteHtml({ embed: embedMode, initialTheme: initialAppearance.current.theme, initialPalette: initialAppearance.current.palette }), [embedMode]);
@@ -130,6 +125,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
     palette: documentPaletteFor(themeRef.current),
     stickyOffset: stickyRef.current,
     renderMode: svgModeRef.current ? 'svg' : 'html',
+    svgLayout: svgLayoutRef.current,
   });
 
   const post = (msg: unknown) => iframeRef.current?.contentWindow?.postMessage(msg, '*');
@@ -183,10 +179,6 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
         case 'ready':
           readyRef.current = true;
           postRender(codeRef.current);
-          // Push the LATEST css on ready so css that resolved before the heavy
-          // @zenuml bundle fired `ready` (e.g. async-transpiled SCSS/LESS) is not
-          // dropped — the empty initial <style> would otherwise stay empty.
-          post({ type: 'updateCss', css: cssRef.current });
           post({ type: 'updateZoom', scale: contentZoomRef.current });
           break;
         case 'rendered':
@@ -195,7 +187,6 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
           if (pendingRender.current && msg.token === pendingRender.current.token) {
             lastAcknowledged.current = {
               code: pendingRender.current.code,
-              css: cssRef.current,
               theme: pendingRender.current.options.theme,
               renderMode: pendingRender.current.options.renderMode ?? 'html',
             };
@@ -261,15 +252,6 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fit, readOnly, embedMode, renderSvg]);
 
-  // CSS-only fast path (REQ-PRV-5): once ready, push CSS via postMessage on css
-  // changes instead of rebuilding/reloading the iframe.
-  useEffect(() => {
-    if (!readyRef.current) return;
-    post({ type: 'updateCss', css });
-    if (lastAcknowledged.current) lastAcknowledged.current = { ...lastAcknowledged.current, css };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [css]);
-
   // srcdoc is now stable for the component's life, so this is a one-time no-op;
   // kept as a safety net should the iframe ever reload and re-fire `ready`.
   useEffect(() => { readyRef.current = false; lastAcknowledged.current = null; }, [srcdoc]);
@@ -318,7 +300,7 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
     ro.observe(wrapper);
     return () => ro.disconnect();
   }, [embedMode, fit]);
-  const effectiveZoom: PreviewZoom = svgMode && !renderSvg ? { kind: 'fit-width' } : zoom;
+  const effectiveZoom: PreviewZoom = zoom;
   const navigationActive = editorZoomActive && !svgMode;
   const navigation = usePreviewNavigation(wrapperRef, iframeRef, navigationActive, effectiveZoom, resolveZoom(effectiveZoom, contentSize, svgMode ? frameViewport ?? viewport : viewport), navigationEnabled);
   // Keep editor and presentation cameras independent: each entry to Present

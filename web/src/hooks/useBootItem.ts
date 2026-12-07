@@ -75,15 +75,13 @@ export async function resolveBootItem(deps: BootDeps): Promise<BootResult> {
       js: payload.js,
       css: payload.css,
       html: payload.html,
-      // Finding 1 (adversarial review): honour the legacy item's pre-processor modes.
-      // This is the destination of the embed "Open in ZenUML" round-trip — the link
-      // forwards ?code=<JSON item> WITHOUT ?embed, landing here. Hardcoding cssMode:'css'
-      // rendered an scss/less embed's source raw in the full editor (the preview only
-      // transpiles when the real mode survives).
+      // Carry the legacy item's document fields unchanged. This is the destination of
+      // the embed "Open in ZenUML" round-trip: ?code=<JSON item> WITHOUT ?embed.
       htmlMode: payload.htmlMode,
       cssMode: payload.cssMode,
       jsMode: payload.jsMode,
       cssSettings: payload.cssSettings,
+      ...(payload.theme ? { theme: payload.theme } : {}),
       pages: [],
       currentPageId: '',
       isReadOnly: false,

@@ -611,8 +611,7 @@ body {
   clip-path: inset(0);
 }
 
-.editor-hifi-shell .editor-css-panel-strip,
-.editor-hifi-shell .editor-css-panel-header {
+.editor-hifi-shell .editor-source-footer {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -620,91 +619,20 @@ body {
   min-height: 44px;
   margin-bottom: 12px;
   /* The divider runs flush x16..368 with the number lane; the content keeps the
-     Figma insets (label text at x50, "Report a bug" ending at x344). */
+     Figma insets ("Report a bug" ending at x344). */
   padding: 0 18px 0 8px;
   border-top: 1px solid var(--editor-divider);
   background: var(--editor-bg);
   color: var(--editor-text);
-}
-
-.editor-hifi-shell .editor-css-panel {
-  display: flex;
-  flex: 1 1 0;
-  min-height: 0;
-  flex-direction: column;
-  padding-bottom: 12px;
-}
-
-/* A narrow code pane cannot fit the toggle and the full "Report a bug" label with
-   the design insets: the button becomes icon-only (it keeps aria-label). */
-.editor-hifi-shell .editor-css-panel-strip {
+  /* A narrow code pane cannot fit the full "Report a bug" label with the design
+     insets: the button becomes icon-only (it keeps aria-label). */
   container-type: inline-size;
 }
 
-@container (max-width: 280px) {
-  .editor-hifi-shell .editor-css-panel-strip .editor-report-bug > span {
+@container (max-width: 200px) {
+  .editor-hifi-shell .editor-source-footer .editor-report-bug > span {
     display: none;
   }
-}
-
-.editor-hifi-shell .editor-css-panel-header {
-  margin-bottom: 0;
-  /* Expanded: the toggle, pre-processor controls and "Report a bug" can exceed a
-     narrow pane (e.g. ACSS adds its config button). Wrap onto another row instead
-     of letting the controls overflow under "Report a bug". */
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.editor-hifi-shell .editor-css-panel-header .editor-css-panel-controls {
-  flex-shrink: 0;
-}
-
-/* Expanded, the row also holds the pre-processor controls. Help and an icon-only
-   Report a bug (it keeps its aria-label) keep it on one 44px row at desktop
-   widths, as before Help was added. */
-.editor-hifi-shell .editor-css-panel-header .editor-footer-help {
-  margin-left: 0;
-}
-
-.editor-hifi-shell .editor-css-panel-header .editor-report-bug > span {
-  display: none;
-}
-
-.editor-hifi-shell .editor-css-panel-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 6px 0 0;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--editor-text);
-  white-space: nowrap;
-}
-
-.editor-hifi-shell .editor-css-panel-toggle svg {
-  color: var(--editor-text-secondary);
-}
-
-.editor-hifi-shell .editor-css-panel-toggle:hover {
-  color: var(--editor-link);
-}
-
-.editor-hifi-shell .editor-css-panel-controls {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.editor-hifi-shell .editor-css-mode-select,
-.editor-hifi-shell .editor-css-acss-button {
-  background: var(--editor-secondary-bg) !important;
-  border-color: var(--editor-secondary-border) !important;
-  color: var(--editor-secondary-text) !important;
 }
 
 .editor-hifi-shell .editor-report-bug {
@@ -726,7 +654,7 @@ body {
   flex: 0 0 auto;
   align-items: center;
   height: 32px;
-  margin-left: 11px;
+  margin-left: 0;
   padding: 0 4px;
   border-radius: 6px;
   font-size: 13px;

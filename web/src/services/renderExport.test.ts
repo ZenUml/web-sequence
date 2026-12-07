@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PreviewExportSnapshot } from '../preview/PreviewFrame';
 import { renderDiagramExport } from './renderExport';
 
-const snapshot: PreviewExportSnapshot = { code: 'A->B: Hello', css: '', theme: 'theme-default', renderMode: 'svg' };
+const snapshot: PreviewExportSnapshot = { code: 'A->B: Hello', theme: 'theme-default', renderMode: 'svg' };
 
 type Posted = { type: string; id?: number; token?: number };
 
@@ -44,7 +44,7 @@ describe('renderDiagramExport', () => {
   it('renders in a hidden iframe, returns the SVG, and removes the iframe', async () => {
     const posted = fakeFrame();
     await expect(renderDiagramExport(snapshot, 'light', 'svg')).resolves.toBe('<svg/>');
-    expect(posted.map((m) => m.type)).toEqual(['updateCss', 'render', 'getSvg']);
+    expect(posted.map((m) => m.type)).toEqual(['render', 'getSvg']);
     expect(document.querySelector('iframe')).toBeNull();
   });
 
@@ -89,9 +89,12 @@ describe('renderDiagramExport', () => {
     await expect(result).resolves.toBe('Diagram export timed out.');
   });
 
-  it('rejects SVG export with custom CSS before creating an iframe', async () => {
-    const posted = fakeFrame();
-    await expect(renderDiagramExport({ ...snapshot, css: '.x{}' }, 'light', 'svg')).rejects.toThrow(/does not support custom CSS/);
-    expect(posted).toEqual([]);
+  it('exports a template diagram as native SVG with its theme for both theme choices', async () => {
+    for (const choice of ['light', 'match'] as const) {
+      const posted = fakeFrame() as Array<Posted & { options?: Record<string, unknown> }>;
+      await expect(renderDiagramExport({ ...snapshot, theme: 'theme-ws-blue', renderMode: 'svg' }, choice, 'svg')).resolves.toBe('<svg/>');
+      expect(posted.find((m) => m.type === 'render')!.options).toMatchObject({ theme: 'theme-ws-blue', renderMode: 'svg' });
+      vi.restoreAllMocks();
+    }
   });
 });

@@ -23,21 +23,25 @@ describe('editorStore', () => {
     expect(it.pages[0].js).toBe('C.d');
     expect(useEditorStore.getState().dirty).toBe(true);
   });
-  it('switching to acss sets cssMode (drives CSS editor read-only)', () => {
-    useEditorStore.getState().loadItem(sample());
-    useEditorStore.getState().setCssMode('acss');
-    expect(useEditorStore.getState().currentItem!.cssMode).toBe('acss');
+  it('editing DSL, pages and title keeps stored css, cssMode and cssSettings byte-identical', () => {
+    const css = '@c: #032C72;\n#diagram { .participant { color: @c; } }';
+    useEditorStore.getState().loadItem(sample({ css, cssMode: 'less', cssSettings: { acssConfig: '{}' } }));
+    const store = useEditorStore.getState();
+    store.setDsl('C.d');
+    store.setTitle('Renamed');
+    store.addPage();
+    const added = useEditorStore.getState().currentItem!;
+    store.switchPage(added.pages[0].id);
+    const item = useEditorStore.getState().currentItem!;
+    expect(item.css).toBe(css);
+    expect(item.pages[0].css).toBe(css);
+    expect(item.cssMode).toBe('less');
+    expect(item.cssSettings).toEqual({ acssConfig: '{}' });
   });
   it('setJsMode persists the js mode', () => {
     useEditorStore.getState().loadItem(sample());
     useEditorStore.getState().setJsMode('typescript');
     expect(useEditorStore.getState().currentItem!.jsMode).toBe('typescript');
-  });
-  it('setCssSettings stores the ACSS config on the item and marks dirty', () => {
-    useEditorStore.getState().loadItem(sample());
-    useEditorStore.getState().setCssSettings({ acssConfig: '{"custom":{}}' });
-    expect(useEditorStore.getState().currentItem!.cssSettings).toEqual({ acssConfig: '{"custom":{}}' });
-    expect(useEditorStore.getState().dirty).toBe(true);
   });
   it('edits increment unsavedCount; markSaved resets it', () => {
     useEditorStore.getState().loadItem(sample());
@@ -137,8 +141,8 @@ it('protects shared content and metadata from every editor mutation while allowi
   useEditorStore.getState().loadItem(sample({ isReadOnly: true }));
   const before = useEditorStore.getState().currentItem!;
   const store = useEditorStore.getState();
-  store.setDsl('changed'); store.setCss('changed'); store.setCssMode('scss');
-  store.setJsMode('typescript'); store.setHtmlMode('jade'); store.setCssSettings({ changed: true });
+  store.setDsl('changed');
+  store.setJsMode('typescript'); store.setHtmlMode('jade');
   store.setTitle('changed'); store.setItemId('changed'); store.addPage();
   store.deletePage(before.currentPageId); store.renamePage(before.currentPageId, 'changed');
   expect(useEditorStore.getState().currentItem).toBe(before);

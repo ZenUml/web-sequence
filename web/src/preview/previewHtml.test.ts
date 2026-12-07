@@ -6,12 +6,10 @@ vi.mock('./previewBootstrap.runtime.js?url', () => ({ default: '/bootstrap-test-
 import { getCompleteHtml, MOUNT_HTML, EMBED_CHROME_SUPPRESS_CSS } from './previewHtml';
 
 describe('getCompleteHtml', () => {
-  it('includes an empty zenuml style hook, mount point, core script, and external bootstrap', () => {
-    // CSS is NEVER baked into the initial doc (pushed via updateCss after ready),
-    // so the style element is present but empty even when css is passed.
-    const html = getCompleteHtml({ css: '.x{color:red}' });
-    expect(html).toContain('<style id="zenumlstyle"></style>');
-    expect(html).not.toContain('.x{color:red}');
+  it('includes the mount point, core script, and external bootstrap, and no user CSS hook', () => {
+    // Custom CSS was removed: the document has no #zenumlstyle rail.
+    const html = getCompleteHtml({});
+    expect(html).not.toContain('zenumlstyle');
     expect(html).toContain('id="mounting-point"');
     expect(html).toContain('<script src="/zenuml-test-url.js"></script>');
     // The bootstrap loads as an EXTERNAL same-origin asset (CSP fix).
@@ -72,10 +70,4 @@ describe('getCompleteHtml', () => {
     expect(getCompleteHtml({ embed: false }).includes('zenuml-embed-suppress')).toBe(false);
   });
 
-  // The suppression style is SEPARATE from the user-CSS rail: the existing empty
-  // #zenumlstyle hook is preserved in embed mode (updateCss still targets it).
-  it('keeps the empty user-css style hook even in embed mode', () => {
-    const embedHtml = getCompleteHtml({ embed: true });
-    expect(embedHtml).toContain('<style id="zenumlstyle"></style>');
-  });
 });

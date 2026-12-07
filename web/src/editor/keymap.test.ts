@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { editorKeymap, formatCss } from './keymap';
+import { editorKeymap } from './keymap';
 
 describe('editorKeymap', () => {
   it('binds the spec shortcuts with modern key identifiers', () => {
@@ -10,10 +10,8 @@ describe('editorKeymap', () => {
     expect(keys).toContain('Mod-['); // indent less
     expect(keys).toContain('Mod-Alt-f'); // find & replace
   });
-});
 
-describe('formatCss', () => {
-  it('formats CSS with prettier', async () => {
-    expect((await formatCss('.a{color:red}')).trim()).toBe('.a {\n  color: red;\n}'.trim());
+  it('has no CSS formatting binding (custom CSS was removed)', () => {
+    expect(editorKeymap.map((k) => k.key)).not.toContain('Mod-Shift-f');
   });
 });

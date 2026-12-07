@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { TEMPLATES, LEGACY_STYLE_TEMPLATE_CSS } from '../domain/templates';
+import { TEMPLATE_THEME_BY_ID, LEGACY_STYLE_TEMPLATE_CSS } from '../domain/templates';
 import { applyAppearance, previewThemeFor, readStoredAppearance } from './appearance';
 
 afterEach(() => {
@@ -34,13 +34,14 @@ describe('appearance', () => {
   });
 });
 
-it('keeps exact bundled styles on their Light base while arbitrary/edited CSS follows app appearance', () => {
-  for (const template of TEMPLATES.filter(t => t.item.css)) {
-    expect(previewThemeFor('dark', template.item.css)).toBe('theme-default');
-    expect(previewThemeFor('dark', LEGACY_STYLE_TEMPLATE_CSS[template.id])).toBe('theme-default');
-    expect(previewThemeFor('dark', template.item.css!.replace('#032C72', '#123456') + '\n/* user edit */')).toBe('theme-default');
-    expect(previewThemeFor('dark', LEGACY_STYLE_TEMPLATE_CSS[template.id] + '\n/* user edit */')).toBe('theme-dark');
+it('draws a bundled template with its SVG theme in both appearances and ignores other CSS', () => {
+  for (const [id, theme] of Object.entries(TEMPLATE_THEME_BY_ID)) {
+    expect(previewThemeFor('dark', { theme })).toBe(theme);
+    expect(previewThemeFor('light', { css: LEGACY_STYLE_TEMPLATE_CSS[id] })).toBe(theme);
+    expect(previewThemeFor('dark', { css: LEGACY_STYLE_TEMPLATE_CSS[id] })).toBe(theme);
+    expect(previewThemeFor('dark', { css: LEGACY_STYLE_TEMPLATE_CSS[id] + '\n/* user edit */' })).toBe('theme-dark');
   }
-  expect(previewThemeFor('dark', '.participant{background:green}')).toBe('theme-dark');
-  expect(previewThemeFor('dark', '')).toBe('theme-dark');
+  expect(previewThemeFor('dark', { css: '.participant{background:green}' })).toBe('theme-dark');
+  expect(previewThemeFor('light', { css: '.participant{background:green}' })).toBe('theme-default');
+  expect(previewThemeFor('dark', { css: '' })).toBe('theme-dark');
 });

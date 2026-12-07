@@ -1,3 +1,4 @@
+import { documentThemeFor } from '../domain/templates';
 import { migrateToPages } from '../domain/item';
 import type { Item } from '../domain/types';
 
@@ -52,7 +53,8 @@ export function parseImportJson(text: string): Item[] {
 export function buildStandaloneHtml(item: Item): string {
   const title = escapeHtml(item.title || 'ZenUML Diagram');
   const dsl = escapeHtml(item.js || '');
-  const css = item.css || '';
+  // Custom CSS is not exported; a bundled style template keeps its SVG theme.
+  const theme = documentThemeFor(item);
 
   // Mount structure mirrors previewHtml.ts MOUNT_HTML (id="mounting-point").
   return `<!doctype html>
@@ -60,7 +62,6 @@ export function buildStandaloneHtml(item: Item): string {
 <head>
 <meta charset="utf-8" />
 <title>${title}</title>
-<style id="zenumlstyle">${css}</style>
 </head>
 <body>
 <main id="demo"><div id="diagram"><div id="mounting-point"><seq-diagram></seq-diagram></div></div></main>
@@ -70,6 +71,13 @@ export function buildStandaloneHtml(item: Item): string {
 window.addEventListener('load', function () {
   try {
     var code = document.getElementById('zenuml-dsl').textContent;
+    var theme = ${JSON.stringify(theme)};
+    if (theme && typeof window.zenuml.renderToSvg === 'function') {
+      Promise.resolve(window.zenuml.ensureDiagramFontsLoaded && window.zenuml.ensureDiagramFontsLoaded()).then(function () {
+        document.getElementById('mounting-point').innerHTML = window.zenuml.renderToSvg(code, { theme: theme }).svg;
+      });
+      return;
+    }
     var app = new window.zenuml.default('#mounting-point');
     app.render(code, { enableMultiTheme: false, theme: 'theme-default' });
   } catch (e) {

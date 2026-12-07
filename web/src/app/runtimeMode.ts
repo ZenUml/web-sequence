@@ -1,3 +1,4 @@
+import { isTemplateTheme, type TemplateTheme } from '../domain/templates';
 export interface RuntimeMode {
   isEmbed: boolean;
   isShared: boolean;
@@ -41,14 +42,16 @@ export interface EmbedPayload {
    * Pre-processor modes carried from the legacy JSON item (adversarial review
    * finding 1). Legacy minted embed links as `?code=${JSON.stringify(currentItem)}`
    * and the item carries `cssMode`/`htmlMode`/`jsMode` (e.g. `'scss'`/`'less'`).
-   * The render path transpiles via these modes (AppRoot `transpiledCss`); dropping
-   * them rendered raw pre-processor source verbatim. `cssSettings` backs the `acss`
-   * (Atomic CSS) mode. Defaults match a plain-`css` item when absent.
+   * Custom CSS is no longer rendered, but these fields are carried through
+   * unchanged so a forked or saved embed keeps the document data as written.
+   * Defaults match a plain-`css` item when absent.
    */
   cssMode: CssMode;
   htmlMode: HtmlMode;
   jsMode: JsMode;
   cssSettings?: unknown;
+  /** Bundled style template theme, when the JSON item carries one. */
+  theme?: TemplateTheme;
 }
 
 // Allowed mode unions (mirror `web/src/domain/types.ts`). A legacy JSON item's
@@ -105,6 +108,7 @@ export function parseEmbedCode(code: string, fallbackTitle: string | null = null
       htmlMode?: unknown;
       jsMode?: unknown;
       cssSettings?: unknown;
+      theme?: unknown;
     };
     return {
       js: item.js,
@@ -115,6 +119,7 @@ export function parseEmbedCode(code: string, fallbackTitle: string | null = null
       htmlMode: coerceMode(item.htmlMode, HTML_MODES, 'html'),
       jsMode: coerceMode(item.jsMode, JS_MODES, 'js'),
       cssSettings: item.cssSettings,
+      ...(isTemplateTheme(item.theme) ? { theme: item.theme } : {}),
     };
   }
   // Raw DSL (contract §8 form).

@@ -79,7 +79,6 @@ const TIERS: TierSpec[] = [
     includeDesc: 'All features from Basic Tier',
     features: [
       'Unlimited diagram files',
-      'Customized CSS',
       'Premium support from our experts to design your unique diagram style',
     ],
   },

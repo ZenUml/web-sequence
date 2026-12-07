@@ -206,13 +206,15 @@ test('DGM-7b: Blue keeps a white frame and transparent canvas inside the dark wo
   await gotoDiagrams(page);
   await page.locator('[data-testid="home-template-blue"]').click();
   await expect(page.locator('[data-testid="dsl-editor"] .cm-content')).toContainText('Get order by id', { timeout: 15_000 });
+  // Blue draws as the theme-ws-blue SVG: white frame, transparent outside it.
   const workspace = page.locator('.editor-preview-canvas');
   const frame = page.frameLocator('[data-testid="preview-iframe"]');
-  await expect(frame.locator('.bg-skin-canvas')).toBeVisible({ timeout: 20_000 });
+  const svg = frame.locator('#svg-mount > svg');
+  await expect(svg).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => workspace.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(52, 63, 75)');
   await expect.poll(() => frame.locator('body').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
-  await expect.poll(() => frame.locator('.bg-skin-canvas').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
-  await expect.poll(() => frame.locator('.frame.bg-skin-frame').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(255, 255, 255)');
+  await expect.poll(() => svg.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  await expect.poll(() => svg.locator('rect.frame-border-inner').first().evaluate((el) => getComputedStyle(el).fill)).toBe('rgb(255, 255, 255)');
 });
 
 test('DGM-8: appearance toggles immediately, persists, and matches the Editor', async ({ page }) => {

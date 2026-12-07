@@ -2,8 +2,8 @@ import type { Item } from './types';
 
 // Curated "Create New" templates. Content PORTED VERBATIM from legacy
 // src/templates/template-{basic,black-white,blue,starUMLTheme}.json — copying
-// title/mainSizes/htmlMode/cssMode/jsMode/js/css/html; the three style sheets
-// receive the narrowly matched compatibility block below. The legacy `layoutMode`
+// title/mainSizes/htmlMode/cssMode/jsMode/js/css/html. The legacy style sheets are
+// kept only to recognise saved diagrams; new diagrams store a theme. The legacy `layoutMode`
 // field is intentionally DROPPED (not part of the rewrite's Item model).
 //
 // NOTE on titles: legacy black-white.json and blue.json BOTH carry the
@@ -83,14 +83,11 @@ const LEGACY_TEMPLATES: Template[] = [
   },
 ];
 
-// Compatibility is explicit editable document CSS, limited to the three bundled
-// legacy styles. User-authored/edited CSS is never rewritten by this upgrade.
-// Historical marker name is retained for saved template/theme detection. A light
-// framed diagram can now have a transparent outer canvas.
+// Compatibility blocks that earlier releases appended to the three bundled style
+// sheets. Kept only so saved diagrams that carry them are still recognised.
 export const TEMPLATE_LIGHT_BASE_MARKER = '/* ZenUML bundled template: light canvas */';
 
-// Exact output from the previous Blue compatibility block. Only this generated
-// value is migrated; author-edited CSS is left untouched.
+// Exact output from an earlier Blue compatibility block (recognition only).
 export const PREVIOUS_BUNDLED_BLUE_CSS = `${LEGACY_TEMPLATES.find(template => template.id === 'blue')!.item.css}
 ${TEMPLATE_LIGHT_BASE_MARKER}
 #diagram .bg-skin-canvas { background: #fff !important; }
@@ -106,7 +103,7 @@ ${TEMPLATE_LIGHT_BASE_MARKER}
 #diagram .sequence-diagram .divider .right { background: @dividerBackgroundColor !important; }
 `;
 
-const TEMPLATE_STYLE_COMPAT: Record<string, string> = {
+export const TEMPLATE_STYLE_COMPAT: Readonly<Record<string, string>> = {
   'black-white': `
 ${TEMPLATE_LIGHT_BASE_MARKER}
 #diagram .bg-skin-canvas { background: #fff !important; }
@@ -162,8 +159,27 @@ export const LEGACY_STYLE_TEMPLATE_CSS = Object.fromEntries(
   LEGACY_TEMPLATES.filter(t => t.item.css).map(t => [t.id, t.item.css!]),
 ) as Readonly<Record<string, string>>;
 
-// Saved bundled Blue CSS is editable document source. Recognize exact shipped
-// variants only; even a one-character author edit must stay as authored.
+// Custom CSS was removed. Saved diagrams keep their `css` exactly as stored, but
+// only the bundled style templates still change how a diagram looks: their CSS is
+// recognised here and drawn with the matching @zenuml/core SVG theme. Any other
+// CSS (author-written, edited, or only comments) is ignored.
+export type TemplateTheme = 'theme-ws-blue' | 'theme-ws-black-white' | 'theme-ws-star-uml';
+
+export const TEMPLATE_THEME_BY_ID: Readonly<Record<string, TemplateTheme>> = {
+  blue: 'theme-ws-blue',
+  'black-white': 'theme-ws-black-white',
+  starUMLTheme: 'theme-ws-star-uml',
+};
+
+const TEMPLATE_THEMES = new Set<string>(Object.values(TEMPLATE_THEME_BY_ID));
+
+export function isTemplateTheme(value: unknown): value is TemplateTheme {
+  return typeof value === 'string' && TEMPLATE_THEMES.has(value);
+}
+
+// Every CSS variant the app has ever written for a bundled template: the legacy
+// original, the original plus its compatibility block, and the earlier Blue
+// compatibility blocks.
 const BLUE_CANVAS_TRANSPARENT = 'background: transparent !important; --color-bg-frame: #fff;';
 const BLUE_CANVAS_OPAQUE = 'background: #fff !important;';
 const blueBeforeHeaderFix = TEMPLATE_STYLE_COMPAT.blue
@@ -173,30 +189,45 @@ const blueBeforeHeaderFix = TEMPLATE_STYLE_COMPAT.blue
 const blueBeforeGeometryFix = blueBeforeHeaderFix.slice(
   0, blueBeforeHeaderFix.indexOf('// The Blue occurrence has a 2px border;'),
 );
-const previousBundledBlueCss = new Set([
-  PREVIOUS_BUNDLED_BLUE_CSS,
-  LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeGeometryFix,
-  LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeHeaderFix,
-  LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeHeaderFix.replace(BLUE_CANVAS_TRANSPARENT, BLUE_CANVAS_OPAQUE),
-  LEGACY_STYLE_TEMPLATE_CSS.blue + TEMPLATE_STYLE_COMPAT.blue.replace(BLUE_CANVAS_TRANSPARENT, BLUE_CANVAS_OPAQUE),
-]);
+const KNOWN_TEMPLATE_CSS: [string, string][] = [
+  ...Object.entries(LEGACY_STYLE_TEMPLATE_CSS).flatMap(([id, css]): [string, string][] => [
+    [id, css],
+    [id, css + TEMPLATE_STYLE_COMPAT[id]],
+  ]),
+  ['blue', PREVIOUS_BUNDLED_BLUE_CSS],
+  ['blue', PREVIOUS_BUNDLED_BLUE_CSS.replace(BLUE_CANVAS_OPAQUE, BLUE_CANVAS_TRANSPARENT)],
+  ['blue', LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeGeometryFix],
+  ['blue', LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeGeometryFix.replace(BLUE_CANVAS_TRANSPARENT, BLUE_CANVAS_OPAQUE)],
+  ['blue', LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeHeaderFix],
+  ['blue', LEGACY_STYLE_TEMPLATE_CSS.blue + blueBeforeHeaderFix.replace(BLUE_CANVAS_TRANSPARENT, BLUE_CANVAS_OPAQUE)],
+  ['blue', LEGACY_STYLE_TEMPLATE_CSS.blue + TEMPLATE_STYLE_COMPAT.blue.replace(BLUE_CANVAS_TRANSPARENT, BLUE_CANVAS_OPAQUE)],
+];
 
-export function upgradeLegacyTemplateCss(css: string): string {
-  if (previousBundledBlueCss.has(css)) return LEGACY_STYLE_TEMPLATE_CSS.blue + TEMPLATE_STYLE_COMPAT.blue;
-  const match = Object.entries(LEGACY_STYLE_TEMPLATE_CSS).find(([, original]) => original === css);
-  return match ? css + TEMPLATE_STYLE_COMPAT[match[0]] : css;
+const stripWhitespace = (css: string) => css.replace(/\s+/g, '');
+const THEME_BY_STRIPPED_CSS = new Map<string, TemplateTheme>(
+  KNOWN_TEMPLATE_CSS.map(([id, css]) => [stripWhitespace(css), TEMPLATE_THEME_BY_ID[id]]),
+);
+
+/** The SVG theme for CSS that a bundled template wrote, or null for any other CSS. */
+export function templateThemeForCss(css: string | undefined | null): TemplateTheme | null {
+  if (!css) return null;
+  const stripped = stripWhitespace(css);
+  if (!stripped) return null;
+  return THEME_BY_STRIPPED_CSS.get(stripped) ?? null;
 }
 
-// The generated marker is editable document intent, so later palette edits keep
-// the template's Light diagram base while app chrome can remain Dark.
-export function usesTemplateLightBase(css = ''): boolean {
-  return css.includes(TEMPLATE_LIGHT_BASE_MARKER) || Object.values(LEGACY_STYLE_TEMPLATE_CSS).includes(css);
+/** A stored template theme wins; otherwise the saved CSS is recognised. */
+export function documentThemeFor(item: { theme?: unknown; css?: string | null }): TemplateTheme | null {
+  if (isTemplateTheme(item.theme)) return item.theme;
+  return templateThemeForCss(item.css);
 }
 
-export const TEMPLATES: Template[] = LEGACY_TEMPLATES.map(template => ({
-  ...template,
-  item: { ...template.item, ...(template.item.css ? { css: upgradeLegacyTemplateCss(template.item.css) } : {}) },
-}));
+// A new diagram from a style template stores the theme and no CSS.
+export const TEMPLATES: Template[] = LEGACY_TEMPLATES.map(template => {
+  const theme = TEMPLATE_THEME_BY_ID[template.id];
+  if (!theme) return template;
+  return { ...template, item: { ...template.item, css: '', cssMode: 'css', theme } };
+});
 
 // Empty starter for a brand-new blank diagram. No fabricated DSL — genuinely
 // empty content with the default editor modes.

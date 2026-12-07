@@ -1,3 +1,4 @@
+import type { Item } from '../domain/types';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest';
@@ -228,15 +229,6 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-// The CSS pane is now a collapsible CssPanel (redesign §02·7) that defaults COLLAPSED
-// when the CSS source is empty — so `css-editor` / `css-mode-select` / `acss-settings-open`
-// only render once expanded. Tests that drive CSS first expand the strip. Toggling the
-// strip is pure UI (it does NOT call onCssChange) so it never trips the custom-CSS gate.
-async function expandCss() {
-  const strip = screen.queryByTestId('css-panel-strip');
-  if (strip) await userEvent.click(strip);
-}
-
 describe('AppRoot', () => {
   it('renders editor and preview regions', async () => {
     render(<AppRoot />);
@@ -287,11 +279,15 @@ describe('AppRoot', () => {
     expect(container.querySelector('[data-testid="preview-iframe"]')).toBeTruthy();
   });
 
-  it('renders the css mode select and no js mode select (the JS pre-processor has no render effect)', async () => {
+  it('renders no CSS editor, CSS mode select or js mode select', async () => {
     const { container } = render(<AppRoot />);
     await screen.findByTestId('editor-region');
-    await expandCss();
-    expect(container.querySelector('[data-testid="css-mode-select"]')).toBeTruthy();
+    // Custom CSS was removed: no CSS pane, editor, mode select or Atomic CSS button.
+    expect(container.querySelector('[data-testid="css-panel-strip"]')).toBeNull();
+    expect(container.querySelector('[data-testid="css-editor"]')).toBeNull();
+    expect(container.querySelector('[data-testid="css-mode-select"]')).toBeNull();
+    expect(container.querySelector('[data-testid="acss-settings-open"]')).toBeNull();
+    expect(screen.queryByText('Custom CSS')).toBeNull();
     // The diagram DSL is rendered by @zenuml/core; computeJs is never called, so the
     // JS pre-processor Select was dead UI and has been removed.
     expect(container.querySelector('[data-testid="js-mode-select"]')).toBeNull();
@@ -424,12 +420,12 @@ describe('AppRoot', () => {
     expect(screen.getByTestId('editor-region')).not.toHaveAttribute('hidden');
   });
 
-  it('renders Report a bug inline in the code column, beside Custom CSS', async () => {
+  it('renders Report a bug inline in the code column footer', async () => {
     render(<AppRoot />);
     await screen.findByTestId('header-title');
     const bug = screen.getByTestId('report-bug-fab');
     expect(screen.getByTestId('editor-region')).toContainElement(bug);
-    expect(bug.closest('.editor-css-panel-strip')).toBeTruthy();
+    expect(bug.closest('.editor-source-footer')).toBeTruthy();
   });
 
   it('renders the AppHeader with title input + save-state indicator', async () => {
@@ -501,6 +497,8 @@ describe('AppRoot', () => {
     await waitFor(() => expect(useEditorStore.getState().currentItem?.js).not.toBe(''));
     const created = useEditorStore.getState().currentItem!;
     await waitFor(() => expect(itemSvc.setItem).toHaveBeenCalledWith(created.id, expect.objectContaining({ id: created.id }), expect.anything()));
+    // A style template stores its theme and writes no CSS.
+    expect(created).toMatchObject({ theme: 'theme-ws-blue', css: '', cssMode: 'css' });
   });
 
   // The Web App dashboard's "new diagram" reports need a create event; the legacy
@@ -587,16 +585,16 @@ describe('AppRoot', () => {
     expect(useEditorStore.getState().currentItem?.title).toBe('Renamed');
   });
 
-  // Help moved from the logo menu to the code-column footer, between Custom CSS
-  // and Report a bug, and opens the existing Help dialog.
-  it('footer Help sits between Custom CSS and Report a bug and opens Help', async () => {
+  // Help sits in the code-column footer before Report a bug, and opens the existing
+  // Help dialog.
+  it('footer Help sits before Report a bug and opens Help', async () => {
     render(<AppRoot />);
     await screen.findByTestId('header-title');
     const help = screen.getByTestId('footer-help');
-    const footer = help.closest('.editor-css-panel-strip')!;
+    const footer = help.closest('.editor-source-footer')!;
     expect(footer).toBeTruthy();
     const order = Array.from(footer.querySelectorAll('button')).map((b) => b.getAttribute('data-testid'));
-    expect(order).toEqual(['css-panel-strip', 'footer-help', 'report-bug-fab']);
+    expect(order).toEqual(['footer-help', 'report-bug-fab']);
     expect(help).toHaveAccessibleName('Help');
     await userEvent.click(help);
     expect(await screen.findByTestId('help-modal')).toBeInTheDocument();
@@ -611,6 +609,50 @@ describe('AppRoot', () => {
       await userEvent.keyboard('{Meta>}s{/Meta}');
     });
     await waitFor(() => expect(itemSvc.setItem).toHaveBeenCalled());
+  });
+
+  // Custom CSS was removed, but stored CSS is user data that may come back: saving
+  // after a DSL edit must write css, cssMode, cssSettings and page CSS unchanged.
+  it('saving after a DSL edit keeps the stored CSS fields byte-identical', async () => {
+    render(<AppRoot />);
+    await screen.findByTestId('header-title');
+    const css = '@c: #032C72;\n#diagram { .participant { color: @c; } }';
+    await act(async () => {
+      useEditorStore.getState().loadItem({
+        id: 'styled-1', title: 'Styled', js: 'A.b()', css, html: '<p>x</p>', htmlMode: 'html',
+        cssMode: 'less', jsMode: 'js', cssSettings: { acssConfig: '{}' }, pages: [], currentPageId: '',
+      });
+    });
+    await act(async () => { useEditorStore.getState().setDsl('A.c()'); });
+    itemSvc.setItem.mockClear();
+    await act(async () => { await userEvent.keyboard('{Meta>}s{/Meta}'); });
+    await waitFor(() => expect(itemSvc.setItem).toHaveBeenCalled());
+    const saved = itemSvc.setItem.mock.calls.at(-1)![1] as Item;
+    expect(saved.js).toBe('A.c()');
+    expect(saved.css).toBe(css);
+    expect(saved.cssMode).toBe('less');
+    expect(saved.cssSettings).toEqual({ acssConfig: '{}' });
+    expect(saved.html).toBe('<p>x</p>');
+    expect(saved.pages.map((p) => p.css)).toEqual([css]);
+  });
+
+  it('renders a saved bundled template with its SVG theme in the desktop preview', async () => {
+    const { LEGACY_STYLE_TEMPLATE_CSS } = await import('../domain/templates');
+    render(<AppRoot />);
+    await screen.findByTestId('header-title');
+    await act(async () => {
+      useEditorStore.getState().loadItem({
+        id: 'tpl-1', title: 'Blue', js: 'A.b()', css: LEGACY_STYLE_TEMPLATE_CSS.blue, html: '', htmlMode: 'html',
+        cssMode: 'less', jsMode: 'js', pages: [], currentPageId: '',
+      });
+    });
+    const iframe = screen.getByTestId('preview-iframe') as HTMLIFrameElement;
+    const post = vi.fn();
+    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
+    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })));
+    const render_ = post.mock.calls.map(([m]) => m).find((m) => m.type === 'render');
+    expect(render_.options).toMatchObject({ theme: 'theme-ws-blue', renderMode: 'svg', svgLayout: 'natural' });
+    expect(post.mock.calls.some(([m]) => m.type === 'updateCss')).toBe(false);
   });
 
   it('renders the ShareButton in the header (M03 wiring)', async () => {
@@ -725,7 +767,7 @@ describe('AppRoot', () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// M04 Task 16 — save-seam plan limit + race guard + custom-CSS Plus gate.
+// M04 Task 16 — save-seam plan limit + race guard.
 //
 // itemService is fully mocked here, so we assert the SEAM DECISION (setItem's 3rd
 // arg { skipCloud } + whether setItemForUser ran + whether LimitReachedNotice is
@@ -1020,126 +1062,6 @@ describe('AppRoot — import-on-login quota preflight', () => {
   });
 });
 
-describe('AppRoot — M04 custom-CSS Plus gate', () => {
-  it('signed-in FREE user editing CSS → pricing modal opens + CSS unchanged', async () => {
-    const { useEditorStore: store } = await import('../state/editorStore');
-    const { useUiStore } = await import('../state/uiStore');
-    render(<AppRoot />);
-    await screen.findByTestId('header-title');
-    await act(async () => {
-      useAuthStore.setState({ user: { uid: 'u1', email: 'e', displayName: 'U', photoURL: null }, authReady: true, online: true });
-    });
-    await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
-    const before = store.getState().currentItem?.css ?? '';
-    await expandCss();
-    const cmContent = screen.getByTestId('css-editor').querySelector('.cm-content') as HTMLElement;
-    await act(async () => {
-      await userEvent.click(cmContent);
-      await userEvent.keyboard('x');
-    });
-    // Gated: CSS unchanged AND pricing modal opened.
-    expect(store.getState().currentItem?.css).toBe(before);
-    expect(useUiStore.getState().activeModal).toBe('pricing');
-  });
-
-  it('anonymous user editing CSS → login modal opens + CSS unchanged', async () => {
-    const { useEditorStore: store } = await import('../state/editorStore');
-    const { useUiStore } = await import('../state/uiStore');
-    render(<AppRoot />); // signed-out by default
-    await screen.findByTestId('header-title');
-    const before = store.getState().currentItem?.css ?? '';
-    await expandCss();
-    const cmContent = screen.getByTestId('css-editor').querySelector('.cm-content') as HTMLElement;
-    await act(async () => {
-      await userEvent.click(cmContent);
-      await userEvent.keyboard('x');
-    });
-    expect(store.getState().currentItem?.css).toBe(before);
-    expect(useUiStore.getState().loginModalOpen).toBe(true);
-    expect(useUiStore.getState().activeModal).not.toBe('pricing');
-  });
-
-  // While the plan is still loading the CSS gate used to fail OPEN, so a free user who
-  // edited CSS (or picked SCSS) in the first moment after sign-in got the Plus-only
-  // change applied and saved. It must wait instead: no change, and no pricing modal
-  // (a Plus user mid-load must not be shown pricing either).
-  it('subscription still LOADING → CSS edit is held back, no modal (mode change: cloud CSS-5)', async () => {
-    subSvc.retrieveSubscription.mockReturnValue(new Promise(() => {}) as Promise<null>);
-    const { useEditorStore: store } = await import('../state/editorStore');
-    const { useUiStore } = await import('../state/uiStore');
-    render(<AppRoot />);
-    await screen.findByTestId('header-title');
-    await act(async () => {
-      useAuthStore.setState({ user: { uid: 'u1', email: 'e', displayName: 'U', photoURL: null }, authReady: true, online: true });
-    });
-    await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
-    const before = store.getState().currentItem?.css ?? '';
-    const beforeMode = store.getState().currentItem?.cssMode;
-    await expandCss();
-    const cmContent = screen.getByTestId('css-editor').querySelector('.cm-content') as HTMLElement;
-    await act(async () => {
-      await userEvent.click(cmContent);
-      await userEvent.keyboard('q');
-    });
-    expect(store.getState().currentItem?.css).toBe(before);
-    expect(cmContent.textContent).toBe(before);
-    expect(useUiStore.getState().activeModal).not.toBe('pricing');
-    expect(useUiStore.getState().loginModalOpen).toBe(false);
-    expect(store.getState().currentItem?.cssMode).toBe(beforeMode);
-  });
-
-  it('held-back CSS edit → plan resolves FREE → pricing opens then; CSS still unchanged', async () => {
-    let resolveSub: (s: null) => void = () => {};
-    subSvc.retrieveSubscription.mockReturnValue(new Promise<null>((r) => { resolveSub = r; }));
-    const { useEditorStore: store } = await import('../state/editorStore');
-    const { useUiStore } = await import('../state/uiStore');
-    render(<AppRoot />);
-    await screen.findByTestId('header-title');
-    await act(async () => {
-      useAuthStore.setState({ user: { uid: 'u1', email: 'e', displayName: 'U', photoURL: null }, authReady: true, online: true });
-    });
-    await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
-    const before = store.getState().currentItem?.css ?? '';
-    await expandCss();
-    const cmContent = screen.getByTestId('css-editor').querySelector('.cm-content') as HTMLElement;
-    await act(async () => {
-      await userEvent.click(cmContent);
-      await userEvent.keyboard('q');
-    });
-    expect(useUiStore.getState().activeModal).not.toBe('pricing');
-    await act(async () => { resolveSub(null); });
-    await waitFor(() => expect(useUiStore.getState().activeModal).toBe('pricing'));
-    expect(store.getState().currentItem?.css).toBe(before);
-  });
-
-  // DISCRIMINATING: a Plus user edits CSS freely (no gate). retrieveSubscription
-  // resolves an active plus sub so isPlus(subscription) is true.
-  it('Plus user editing CSS → change applies, no pricing/login modal', async () => {
-    subSvc.retrieveSubscription.mockResolvedValue(
-      { status: 'active', passthrough: '{"planType":"plus-monthly"}' } as never,
-    );
-    const { useEditorStore: store } = await import('../state/editorStore');
-    const { useUiStore } = await import('../state/uiStore');
-    render(<AppRoot />);
-    await screen.findByTestId('header-title');
-    await act(async () => {
-      useAuthStore.setState({ user: { uid: 'u1', email: 'e', displayName: 'U', photoURL: null }, authReady: true, online: true });
-    });
-    await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
-    const before = store.getState().currentItem?.css ?? '';
-    await expandCss();
-    const cmContent = screen.getByTestId('css-editor').querySelector('.cm-content') as HTMLElement;
-    await act(async () => {
-      await userEvent.click(cmContent);
-      await userEvent.keyboard('z');
-    });
-    // CSS changed (gate did not fire); no billing/login modal opened.
-    expect(store.getState().currentItem?.css).not.toBe(before);
-    expect(useUiStore.getState().activeModal).not.toBe('pricing');
-    expect(useUiStore.getState().loginModalOpen).toBe(false);
-  });
-});
-
 describe('AppRoot — M04 modal reachability', () => {
   it('Ctrl/Cmd+Shift+? opens the Keyboard-Shortcuts modal (REQ-KB-1)', async () => {
     render(<AppRoot />);
@@ -1151,20 +1073,6 @@ describe('AppRoot — M04 modal reachability', () => {
     expect(await screen.findByTestId('shortcuts-modal')).toBeInTheDocument();
   });
 
-  it('ACSS-config button appears in acss mode and opens the AtomicCss modal (REQ-ED-2)', async () => {
-    const { useEditorStore: store } = await import('../state/editorStore');
-    render(<AppRoot />);
-    await screen.findByTestId('header-title');
-    // Switch the current item to acss mode (signed-out → CSS-gate does not apply to
-    // setCssMode via the store directly; we drive the store to set up the affordance).
-    await act(async () => {
-      store.setState((s) => (s.currentItem ? { currentItem: { ...s.currentItem, cssMode: 'acss' } } : s));
-    });
-    await expandCss();
-    const openBtn = await screen.findByTestId('acss-settings-open');
-    await act(async () => { await userEvent.click(openBtn); });
-    expect(await screen.findByTestId('acss-modal')).toBeInTheDocument();
-  });
 });
 
 describe('AppRoot — M04 one-time triggers', () => {
@@ -1411,21 +1319,6 @@ describe('AppRoot — analytics envelope parity (REQ-ANL-1, adversarial review)'
     expect(env!.label).toBe('Save');
     // And it must NOT carry the divergent 'storage' category the bug emitted.
     expect(env!.category).not.toBe('storage');
-  });
-
-  it("custom-CSS gate emits NO 'free_limit_reached' event (no legacy analog)", async () => {
-    // Signed-out user editing CSS → login modal opens, but NO analytics event:
-    // legacy has no event on the custom-CSS gate, so inventing 'Free Limit' here
-    // pollutes the storage-cap segment. Reverting the fix re-adds the call → fails.
-    render(<AppRoot />); // signed-out by default
-    await screen.findByTestId('header-title');
-    await expandCss();
-    const cmContent = screen.getByTestId('css-editor').querySelector('.cm-content') as HTMLElement;
-    await act(async () => {
-      await userEvent.click(cmContent);
-      await userEvent.keyboard('x');
-    });
-    expect(lastEnvelope('free_limit_reached')).toBeUndefined();
   });
 
   it("'share_link_created' uses legacy category 'ui'", async () => {

@@ -31,7 +31,6 @@ async function stubNetwork(page: Page) {
 
 const bar = (page: Page) => page.getByTestId('code-appearance-bar');
 const dslCm = (page: Page) => page.getByTestId('dsl-editor').locator('.cm-editor');
-const cssCm = (page: Page) => page.getByTestId('css-editor').locator('.cm-editor');
 const previewPanel = (page: Page) => page.locator('.editor-preview-panel').first();
 
 async function cssOf(loc: Locator, prop: string) {
@@ -85,12 +84,6 @@ async function setAppearance(page: Page, appearance: 'light' | 'dark') {
   else await expect(html).not.toHaveAttribute('data-appearance', 'dark');
 }
 
-async function expandCss(page: Page) {
-  const strip = page.getByTestId('css-panel-strip');
-  if (await strip.isVisible().catch(() => false)) await strip.click();
-  await expect(page.getByTestId('css-panel-expanded')).toBeVisible();
-}
-
 test.beforeEach(async ({ page }) => {
   await stubNetwork(page);
 });
@@ -116,11 +109,11 @@ test.describe('desktop 1440', () => {
     expect(await rect(previewPanel(page))).toEqual(previewBefore);
     expect(await rect(dslCm(page))).toEqual(dslBefore);
 
-    // Anchored at the bottom of the left workspace, 12px above the Custom CSS row,
+    // Anchored at the bottom of the left workspace, 12px above the source footer,
     // from the code text's left edge (never over the line-number lane) to the
     // code column's right edge.
     const b = await rect(bar(page));
-    const strip = await rect(page.locator('.editor-css-panel-strip'));
+    const strip = await rect(page.getByTestId('editor-source-footer'));
     expect(strip.y - (b.y + b.height)).toBe(12);
     expect(b.height).toBe(36);
     const edges = await codeEdges(page);
@@ -129,8 +122,8 @@ test.describe('desktop 1440', () => {
     const stack = await rect(page.locator('.editor-source-stack'));
     expect(Math.abs(b.x + b.width - (stack.x + stack.width))).toBeLessThanOrEqual(0.5);
 
-    // Custom CSS and Report a bug remain visible.
-    await expect(page.getByTestId('css-panel-strip')).toBeVisible();
+    // Help and Report a bug remain visible.
+    await expect(page.getByTestId('footer-help')).toBeVisible();
     await expect(page.getByRole('button', { name: /report a bug/i })).toBeVisible();
 
     // Pointer over the bar keeps it; leaving hides it after a short delay.
@@ -190,11 +183,10 @@ test.describe('desktop 1440', () => {
     expect(await cssOf(dslCm(page), 'background-color')).toBe(inkLight);
   });
 
-  test('+/- updates DSL and CSS font, expanded CSS keeps its space, reload persists', async ({ page }) => {
+  test('+/- updates the DSL font, reload persists', async ({ page }) => {
     await seedAndOpen(page);
     await setAppearance(page, 'light');
     await chooseTheme(page, 'monokai');
-    await expandCss(page);
 
     // Normalise to 16 through the control itself.
     await hoverNearBottom(page);
@@ -206,25 +198,20 @@ test.describe('desktop 1440', () => {
     }
     await expect(value).toHaveText('16');
     expect(await cssOf(dslCm(page), 'font-size')).toBe('16px');
-    expect(await cssOf(cssCm(page), 'font-size')).toBe('16px');
 
     const previewBefore = await rect(previewPanel(page));
 
     await page.getByTestId('code-font-increase').click();
     await expect(value).toHaveText('17');
     expect(await cssOf(dslCm(page), 'font-size')).toBe('17px');
-    expect(await cssOf(cssCm(page), 'font-size')).toBe('17px');
 
     expect(await rect(previewPanel(page))).toEqual(previewBefore);
-    // Revealing/hiding the overlay leaves the expanded CSS panel's space unchanged.
-    const cssPanelShown = await rect(page.getByTestId('css-panel-expanded'));
+    // Revealing/hiding the overlay leaves the code area's space unchanged.
     const dslShown = await rect(dslCm(page));
     await moveAway(page);
     await expect(bar(page)).toHaveAttribute('data-state', 'hidden', { timeout: 2000 });
-    expect(await rect(page.getByTestId('css-panel-expanded'))).toEqual(cssPanelShown);
     expect(await rect(dslCm(page))).toEqual(dslShown);
     await hoverNearBottom(page);
-    await page.screenshot({ path: `${SHOTS}/desktop-light-css-expanded.png` });
 
     // Limits.
     await page.getByTestId('code-font-increase').click();
@@ -234,7 +221,6 @@ test.describe('desktop 1440', () => {
     await expect(value).toHaveText('12');
     await expect(page.getByTestId('code-font-decrease')).toBeDisabled();
     expect(await cssOf(dslCm(page), 'font-size')).toBe('12px');
-    expect(await cssOf(cssCm(page), 'font-size')).toBe('12px');
     await page.getByTestId('code-font-increase').click();
     await expect(value).toHaveText('13');
     const monokaiBg = await cssOf(dslCm(page), 'background-color');
@@ -246,8 +232,6 @@ test.describe('desktop 1440', () => {
     await expect(page.getByTestId('code-theme-select')).toContainText('Monokai');
     expect(await cssOf(dslCm(page), 'font-size')).toBe('13px');
     expect(await cssOf(dslCm(page), 'background-color')).toBe(monokaiBg);
-    await expandCss(page);
-    expect(await cssOf(cssCm(page), 'font-size')).toBe('13px');
 
     // Restore defaults for later scenarios.
     await chooseTheme(page, 'ink');
@@ -256,7 +240,7 @@ test.describe('desktop 1440', () => {
     await expect(page.getByTestId('code-font-size-value')).toHaveText('16');
   });
 
-  test('placement matches the approved slot and stays put when Custom CSS expands', async ({ page }) => {
+  test('placement matches the approved slot', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 960 });
     await seedAndOpen(page);
     await hoverNearBottom(page);
@@ -270,11 +254,6 @@ test.describe('desktop 1440', () => {
     // Nothing of the line-number lane is under the bar.
     const lane = await page.getByTestId('dsl-editor').locator('.cm-gutters').boundingBox();
     expect(lane!.x + lane!.width).toBeLessThan(collapsed.x);
-
-    await expandCss(page);
-    await hoverNearBottom(page);
-    expect(await rect(bar(page))).toEqual(collapsed);
-    await page.screenshot({ path: `${SHOTS}/desktop960-light-css-expanded.png` });
   });
 
   for (const appearance of ['light', 'dark'] as const) {
@@ -296,44 +275,13 @@ test.describe('desktop 1440', () => {
   test('short documents get no extra scroll strip under an explicit theme', async ({ page }) => {
     await seedAndOpen(page);
     await chooseTheme(page, 'monokai');
-    await expandCss(page);
-    for (const cm of [dslCm(page), cssCm(page)]) {
+    for (const cm of [dslCm(page)]) {
       const pad = await cm.locator('.cm-content').evaluate((el) => {
         const cs = getComputedStyle(el);
         return [cs.paddingTop, cs.paddingBottom];
       });
       expect(pad[1]).toBe(pad[0]);
     }
-  });
-
-  test('the last CSS line can be scrolled above the bar and clicked when CSS is expanded', async ({ page }) => {
-    await seedAndOpen(page);
-    await expandCss(page);
-    const css = page.getByTestId('css-editor').locator('.cm-content');
-    await css.click();
-    const lines = Array.from({ length: 40 }, (_, i) => `.p${i + 1} { color: red; }`);
-    await page.keyboard.insertText(lines.join('\n'));
-    await page.waitForTimeout(300);
-    await page.getByTestId('css-editor').evaluate((root) => {
-      let el: HTMLElement | null = root as HTMLElement;
-      const all = [root, ...root.querySelectorAll<HTMLElement>('.cm-scroller')] as HTMLElement[];
-      while (el && !el.classList.contains('editor-css-panel')) { all.push(el); el = el.parentElement; }
-      for (const e of all) e.scrollTop = e.scrollHeight;
-    });
-    await page.waitForTimeout(200);
-    const last = page.getByTestId('css-editor').locator('.cm-line', { hasText: '.p40 ' });
-    const l = await rect(last);
-    await page.mouse.move(l.x + 40, l.y + l.height / 2);
-    await page.waitForTimeout(500);
-    const b = await rect(bar(page));
-    if ((await bar(page).getAttribute('data-state')) === 'visible') {
-      expect(l.y + l.height).toBeLessThanOrEqual(b.y);
-    }
-    await page.mouse.click(l.x + 40, l.y + l.height / 2);
-    await page.keyboard.press('End');
-    await page.keyboard.press('Escape'); // close any completion popup
-    await page.keyboard.type('X');
-    await expect(last).toHaveText('.p40 { color: red; }X');
   });
 
   test('theme/font changes keep text, selection, focus and undo', async ({ page }) => {
@@ -490,9 +438,6 @@ test.describe('narrow 390', () => {
       const overflow = await bar(page).evaluate((el) => el.scrollWidth - el.clientWidth);
       expect(overflow).toBeLessThanOrEqual(0);
       await page.screenshot({ path: `${SHOTS}/narrow-${appearance}-revealed.png` });
-      await expandCss(page);
-      await hoverNearBottom(page);
-      await page.screenshot({ path: `${SHOTS}/narrow-${appearance}-css-expanded.png` });
       await page.getByTestId('code-theme-select').click();
       await expect(page.getByTestId('code-theme-menu')).toBeVisible();
       await page.waitForTimeout(250); // pop-in animation
@@ -524,7 +469,7 @@ test.describe('touch / coarse pointer', () => {
     const b = await rect(bar(page));
     const edges = await codeEdges(page);
     expect(b.x).toBeGreaterThan(edges.gutterRight);
-    const strip = await rect(page.locator('.editor-css-panel-strip'));
+    const strip = await rect(page.getByTestId('editor-source-footer'));
     expect(strip.y - (b.y + b.height)).toBe(12);
     const value = page.getByTestId('code-font-size-value');
     await page.getByTestId('code-font-increase').tap();

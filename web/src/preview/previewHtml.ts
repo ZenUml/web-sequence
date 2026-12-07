@@ -17,10 +17,6 @@ export const MOUNT_HTML =
   '<main id="demo"><div id="diagram"><div id="mounting-point"><seq-diagram></seq-diagram></div></div></main>';
 
 export interface PreviewParts {
-  // Kept for signature compatibility; the initial document NEVER bakes css.
-  // CSS is pushed via `updateCss` postMessages after the iframe is ready, which
-  // also eliminates any `</style>` breakout from interpolating user css here.
-  css?: string;
   // M05 embed: suppress @zenuml/core's interactive chrome (info/tip button, theme
   // settings, numbering checkbox, version, zoom controls, brand watermark, privacy
   // shield) when the preview is rendered inside an `?embed` host. We do this WITHOUT
@@ -43,8 +39,7 @@ export interface PreviewParts {
 //                              headers (loop/alt/opt/par/critical labels), which use
 //                              .header.bg-skin-fragment-header instead.
 // `!important` wins unconditionally against core's utility classes. Baked into the
-// srcdoc (not pushed via updateCss) so there is no chrome flash on first paint and
-// the user-CSS rail (`#zenumlstyle`) stays clean.
+// srcdoc so there is no chrome flash on first paint.
 export const EMBED_CHROME_SUPPRESS_CSS =
   '.footer{display:none !important}.header.bg-skin-title{display:none !important}';
 
@@ -60,7 +55,6 @@ export function getCompleteHtml(parts: PreviewParts = {}): string {
 <meta charset="UTF-8" />
 <style id="zenuml-host-backing">html,body{background:transparent}</style>
 <style id="zenuml-inline-editing">${inlineEditingCss}</style>
-<style id="zenumlstyle"></style>
 ${embedStyle}</head>
 <body data-clarity-mask="true">
 ${MOUNT_HTML}

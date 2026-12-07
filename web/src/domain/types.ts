@@ -21,6 +21,10 @@ export interface Item {
   cssMode: CssMode;
   jsMode: JsMode;
   cssSettings?: unknown;            // Atomic-CSS config when cssMode === 'acss'
+  // css/cssMode/cssSettings are kept exactly as stored: custom CSS was removed but
+  // the data stays so the feature could return. Only bundled template CSS is read.
+  // Bundled style template look, stored for diagrams created from a style template.
+  theme?: 'theme-ws-blue' | 'theme-ws-black-white' | 'theme-ws-star-uml';
   // Pages (REQ-PG-*)
   pages: Page[];
   currentPageId: string;

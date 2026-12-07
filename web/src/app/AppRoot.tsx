@@ -13,15 +13,13 @@ import { useAuthStore } from '../state/authStore';
 import { updateClarityUser } from '../services/clarityIdentity';
 import { useSettingsStore } from '../state/settingsStore';
 import { useUiStore } from '../state/uiStore';
-import type { Item, CssMode } from '../domain/types';
-import { computeCss } from '../preview/transpilers';
-import { Button, Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../ui';
+import type { Item } from '../domain/types';
+import { Button } from '../ui';
 // Sidebar removed — Hub (Approach A) uses no icon rail; see "no rail" comment below.
 import { Layout } from '../components/Layout';
 import { PageTabs } from '../components/pages/PageTabs';
 import { RendererHeader } from '../components/preview/RendererHeader';
 import { ExportDialog } from '../components/preview/ExportDialog';
-import { CssPanel } from '../components/editor/CssPanel';
 import { CodeAppearanceBar } from '../components/editor/CodeAppearanceBar';
 import { AppHeader } from '../components/header/AppHeader';
 import { SavedOnDeviceModal } from '../components/modals/SavedOnDeviceModal';
@@ -56,7 +54,6 @@ import { useAnalytics } from '../hooks/useAnalytics';
 import { useIsMobile, useMediaQuery } from '../hooks/useMediaQuery';
 import { usePaddle, type CheckoutPlanType } from '../hooks/usePaddle';
 import { isImportOverFileLimit, isOverFileLimit, limitFor } from '../domain/planLimit';
-import { isPlus } from '../domain/plan';
 import { detectFromEnv, parseEmbedCode } from './runtimeMode';
 import { CANONICAL_APP_ORIGIN } from '../config/shareOrigin';
 import { EmbedHeader } from '../components/embed/EmbedHeader';
@@ -69,21 +66,11 @@ import { CreateNewModal } from '../components/modals/CreateNewModal';
 import { HelpModal } from '../components/modals/HelpModal';
 import { KeyboardShortcutsModal } from '../components/modals/KeyboardShortcutsModal';
 import { SupportPledgeModal } from '../components/modals/SupportPledgeModal';
-import { AtomicCssSettingsModal, type CssSettings } from '../components/modals/AtomicCssSettingsModal';
 import { PricingModal, type BillingPeriod } from '../components/subscription/PricingModal';
 import { LimitReachedNotice } from '../components/subscription/LimitReachedNotice';
 import { LoginModal } from '../components/auth/LoginModal';
 import { HomeView } from '../components/home/HomeView';
 import { ReportBugButton } from '../components/feedback/ReportBugButton';
-
-const CSS_MODES: { value: CssMode; label: string }[] = [
-  { value: 'css', label: 'CSS' },
-  { value: 'scss', label: 'SCSS' },
-  { value: 'sass', label: 'Sass' },
-  { value: 'less', label: 'Less' },
-  { value: 'stylus', label: 'Stylus' },
-  { value: 'acss', label: 'Atomic CSS' },
-];
 
 export function AppRoot() {
   // M05 (RM-2 / REQ-EMB-1): runtime mode drives the embed branch. Resolved ONCE here
@@ -101,8 +88,6 @@ export function AppRoot() {
 
   const item = useEditorStore((s) => s.currentItem);
   const setDsl = useEditorStore((s) => s.setDsl);
-  const setCss = useEditorStore((s) => s.setCss);
-  const setCssMode = useEditorStore((s) => s.setCssMode);
   const setTitle = useEditorStore((s) => s.setTitle);
   const addPageAction = useEditorStore((s) => s.addPage);
   const deletePageAction = useEditorStore((s) => s.deletePage);
@@ -198,8 +183,7 @@ export function AppRoot() {
   const touchPreview = isMobile && coarsePointer;
   const setActivePanel = useUiStore((s) => s.setActivePanel);
 
-  // M04: single-modal state + open/close. Login modal is separate shared state so
-  // the anonymous custom-CSS gate can open sign-in.
+  // M04: single-modal state + open/close. Login modal is separate shared state.
   const activeModal = useUiStore((s) => s.activeModal);
   const openModal = useUiStore((s) => s.openModal);
   const closeModal = useUiStore((s) => s.closeModal);
@@ -251,7 +235,7 @@ export function AppRoot() {
 
   // M04: settings live-apply via settingsStore.merge; persist split (syncStore + cloud).
   const settings = useSettingsStore((s) => s.settings);
-  const previewTheme = previewThemeFor(settings.appearance, item?.css ?? '');
+  const previewTheme = previewThemeFor(settings.appearance, item ?? {});
   const mergeSettings = useSettingsStore((s) => s.merge);
   // Global light/dark appearance: mirror the persisted setting onto <html>.
   useEffect(() => { applyAppearance(settings.appearance); }, [settings.appearance]);
@@ -380,23 +364,6 @@ export function AppRoot() {
     })();
     return () => { cancelled = true; };
   }, []);
-
-  // REQ-PRV-4 (lazy transpile): plain CSS stays synchronous; transpiled modes
-  // (scss/sass/less/stylus/acss) compute asynchronously into local state. For ACSS
-  // the source is the HTML (atomizer scans markup for utility classes). Full
-  // transpiled-mode rendering is verified by E2E when those modes are exercised.
-  const [transpiledCss, setTranspiledCss] = useState(item?.css ?? '');
-  // REQ-ED-7: transpile errors surface as inline lint markers in the CSS editor.
-  const [cssErrors, setCssErrors] = useState<{ lineNumber: number; message: string }[]>([]);
-  useEffect(() => {
-    if (!item || item.cssMode === 'css') { setCssErrors([]); return; }
-    let cancelled = false;
-    computeCss(item.cssMode === 'acss' ? item.html : item.css, item.cssMode, item.cssSettings)
-      .then((r) => { if (!cancelled) { setTranspiledCss(r.code); setCssErrors(r.errors ?? []); } })
-      .catch((e) => { if (!cancelled) { setTranspiledCss(''); setCssErrors([{ lineNumber: 0, message: String(e) }]); } });
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item?.css, item?.html, item?.cssMode, item?.cssSettings]);
 
   // State for the one-time "saved locally, sign in to sync" notice (signed-out first save)
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -568,12 +535,11 @@ export function AppRoot() {
       title: payload.title ?? 'Untitled',
       js: payload.js,
       css: payload.css, html: payload.html,
-      // Finding 1 (adversarial review): honour the pre-processor modes the legacy
-      // JSON item carried. Hardcoding cssMode:'css' rendered scss/less/etc. embeds
-      // as raw source — the preview branch (item.cssMode === 'css' ? raw : transpiled)
-      // only transpiles when the real mode survives here.
+      // Carry the JSON item's document fields unchanged; a bundled template's CSS
+      // or theme picks the SVG theme, other CSS is ignored.
       htmlMode: payload.htmlMode, cssMode: payload.cssMode, jsMode: payload.jsMode,
       cssSettings: payload.cssSettings,
+      ...(payload.theme ? { theme: payload.theme } : {}),
       pages: [], currentPageId: '',
       isReadOnly: true,
     } as Item));
@@ -797,63 +763,6 @@ export function AppRoot() {
     }) });
     forkRetrying.current = true;
     try { return await save(); } finally { forkRetrying.current = false; }
-  }
-
-  // M04 §8: custom-CSS is Plus-only. Returns true if the attempted CSS change is
-  // GATED (caller must NOT apply it). Anonymous → prompt sign-in (one-time notice);
-  // signed-in non-Plus → open pricing. While the subscription is still loading the
-  // change is HELD BACK without a modal: a Plus user mid-load must not be shown
-  // pricing, and a free user must not get a Plus-only change applied (and saved)
-  // just by acting before the plan resolves. Plus users edit freely.
-  const cssHeldWhileLoading = useRef(false);
-  useEffect(() => {
-    if (subLoading || !cssHeldWhileLoading.current) return;
-    cssHeldWhileLoading.current = false;
-    if (useAuthStore.getState().user && !isPlus(subscription)) openModal('pricing');
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- openModal is a stable store action
-  }, [subLoading, subscription]);
-
-  function cssGated(): boolean {
-    if (useEditorStore.getState().currentItem?.isReadOnly) return true;
-    const currentUser = useAuthStore.getState().user;
-    if (!currentUser) {
-      setLoginModalOpen(true); // anonymous → open sign-in (plan §8)
-      // NOTE (adversarial review, REQ-ANL-1): no analytics emitted here. Legacy has
-      // NO free_limit_reached (legacy 'Free Limit') or other event on the custom-CSS
-      // gate — that event is reserved for the '3 diagrams limit' storage cap.
-      // Emitting it here would invent a payload with no legacy analog and pollute
-      // the limit-reached segment. A dedicated custom-css gate event would be a
-      // NEW analytics requirement (out of M04 scope) — deferred, not faked here.
-      return true;
-    }
-    if (subLoading) {
-      // Unresolved → hold the change back, no modal yet. The effect below opens
-      // pricing once the plan resolves to non-Plus, so a free user still gets feedback.
-      cssHeldWhileLoading.current = true;
-      return true;
-    }
-    if (isPlus(subscription)) return false;
-    openModal('pricing');
-    // See note above: no free_limit_reached for the custom-CSS gate.
-    return true;
-  }
-
-  // The CSS editor asks this BEFORE an edit lands, so a gated keystroke never
-  // reaches the buffer (cssGated opens the sign-in / pricing modal).
-  function cssEditAllowed(): boolean {
-    return !cssGated();
-  }
-
-  function handleSetCss(css: string) {
-    if (cssGated()) return;
-    setCss(css);
-  }
-
-  function handleSetCssMode(mode: CssMode) {
-    if (useEditorStore.getState().currentItem?.isReadOnly) return;
-    // Custom (non-plain) CSS modes are Plus-only; plain 'css' is always allowed.
-    if (mode !== 'css' && cssGated()) return;
-    setCssMode(mode);
   }
 
   // M04: settings change — live-apply (settingsStore.merge) + persist split
@@ -1172,7 +1081,6 @@ export function AppRoot() {
               <PreviewFrame
                 ref={previewRef}
                 code={item.js}
-                css={item.cssMode === 'css' ? item.css : transpiledCss}
                 stickyOffset={stickyOffset}
                 autoPreview={settings.autoPreview}
                 theme={previewTheme}
@@ -1392,7 +1300,6 @@ export function AppRoot() {
   }
 
   // item is non-null here — the isHomeMode and !item early returns above guard this.
-  const previewCss = item.cssMode === 'css' ? item.css : transpiledCss;
 
   // Editor chrome driven by the user's Settings (REQ-SET). The Settings modal writes
   // these via handleSettingChange → settingsStore; thread them into BOTH CodeEditors
@@ -1474,14 +1381,6 @@ export function AppRoot() {
           closeModal();
         }}
       />
-      {item && (
-        <AtomicCssSettingsModal
-          open={activeModal === 'acss'}
-          onOpenChange={(o) => { if (!o) closeModal(); }}
-          value={(item.cssSettings as CssSettings | undefined) ?? {}}
-          onChange={(next) => { useEditorStore.getState().setCssSettings(next); closeModal(); }}
-        />
-      )}
       {paymentEnabled && (
         <PricingModal
           open={activeModal === 'pricing'}
@@ -1569,16 +1468,13 @@ export function AppRoot() {
               {/* Page tabs now live on the RENDERER side (preview slot), above the
                   diagram — pages are a property of the rendered document, not the DSL
                   (per design §02). The editor pane just edits whichever page is active. */}
-              {/* The DSL editor fills the column (no redundant heading). The CSS pane
-                  is a collapsible CssPanel row at the bottom ("Custom CSS" + Report a
-                  bug), expanding to the editor + its pre-processor Select. CSS modes
-                  are live (computeCss feeds previewCss); the DSL is rendered by
-                  @zenuml/core and has no JS pre-processor, so no js-mode Select. */}
+              {/* The DSL editor fills the column (no redundant heading). The DSL is
+                  rendered by @zenuml/core and has no JS pre-processor. */}
               <div className="editor-source-stack flex flex-1 min-h-0 flex-col">
                 <div className="flex-1 min-h-0"><CodeEditor ref={dslEditorRef} key={`dsl-${item.currentPageId}`} value={item.js} language="dsl" readOnly={!!item.isReadOnly} onChange={handleDslChange} testId="dsl-editor" themeId={settings.editorTheme} fontSize={settings.fontSize} fontFamily={editorFontFamily} keymap={settings.keymap} indentWith={settings.indentWith} indentSize={settings.indentSize} /></div>
               </div>
-              {/* Shared code theme + font size for the DSL and CSS editors: one slot at
-                  the bottom of this workspace, revealed on demand. */}
+              {/* Code theme + font size for the DSL editor: one slot at the bottom of
+                  this workspace, revealed on demand. */}
               {!item.isReadOnly && <CodeAppearanceBar
                 appearance={settings.appearance}
                 themeId={settings.editorTheme}
@@ -1586,73 +1482,28 @@ export function AppRoot() {
                 onThemeChange={(id) => handleSettingChange('editorTheme', id)}
                 onFontSizeChange={(size) => handleSettingChange('fontSize', size)}
               />}
-              {/* CSS pane → collapsible strip. Re-keyed per page so the collapsed
-                  default re-derives from the new page's CSS emptiness (matches the
-                  DSL editor's per-page remount). The pre-processor Select + acss
-                  config button are passed as headerControls — untouched, still live. */}
-              <CssPanel
-                key={`css-panel-${item.currentPageId}`}
-                isEmpty={!item.css || item.css.trim().length === 0}
-                trailing={
-                  <>
-                  {/* Help: the existing Help dialog, between Custom CSS and Report a bug. */}
-                  <button
-                    type="button"
-                    data-testid="footer-help"
-                    onClick={() => openModal('help')}
-                    className="editor-footer-help"
-                  >
-                    Help
-                  </button>
-                  <ReportBugButton
-                    placement="inline"
-                    dsl={item.js ?? ''}
-                    appVersion={APP_VERSION}
-                    view="editor"
-                    signedIn={!!user}
-                    onOpen={() => track('bug_report_opened', { category: 'feedback', label: 'editor' })}
-                    onSubmitted={({ includedDsl }) =>
-                      track('bug_report_submitted', { category: 'feedback', label: 'editor', included_dsl: includedDsl })
-                    }
-                  />
-                  </>
-                }
-                headerControls={!item.isReadOnly &&
-                  <>
-                    {/* ACSS mode: the CSS editor is read-only (atomizer scans HTML); the
-                        Atomizer config is edited via this affordance (REQ-ED-2). */}
-                    {item.cssMode === 'acss' && (
-                      <Button
-                        size="sm"
-                        variant="subtle"
-                        surface="light"
-                        className="editor-css-acss-button"
-                        data-testid="acss-settings-open"
-                        onClick={() => openModal('acss')}
-                      >
-                        Atomic CSS config
-                      </Button>
-                    )}
-                    <Select value={item.cssMode} onValueChange={(v) => handleSetCssMode(v as CssMode)}>
-                      <SelectTrigger
-                        data-testid="css-mode-select"
-                        aria-label="CSS pre-processor mode"
-                        surface={settings.appearance}
-                        className="editor-css-mode-select h-7"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent surface={settings.appearance} className="editor-hifi-select-menu">
-                        {CSS_MODES.map((m) => (
-                          <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </>
-                }
-              >
-                <CodeEditor key={`css-${item.currentPageId}`} value={item.css} language="css" onChange={handleSetCss} editGuard={cssEditAllowed} testId="css-editor" readOnly={!!item.isReadOnly || item.cssMode === 'acss'} diagnostics={cssErrors} themeId={settings.editorTheme} fontSize={settings.fontSize} fontFamily={editorFontFamily} keymap={settings.keymap} indentWith={settings.indentWith} indentSize={settings.indentSize} />
-              </CssPanel>
+              {/* Footer row: Help + Report a bug. */}
+              <div className="editor-source-footer" data-testid="editor-source-footer">
+                <button
+                  type="button"
+                  data-testid="footer-help"
+                  onClick={() => openModal('help')}
+                  className="editor-footer-help"
+                >
+                  Help
+                </button>
+                <ReportBugButton
+                  placement="inline"
+                  dsl={item.js ?? ''}
+                  appVersion={APP_VERSION}
+                  view="editor"
+                  signedIn={!!user}
+                  onOpen={() => track('bug_report_opened', { category: 'feedback', label: 'editor' })}
+                  onSubmitted={({ includedDsl }) =>
+                    track('bug_report_submitted', { category: 'feedback', label: 'editor', included_dsl: includedDsl })
+                  }
+                />
+              </div>
             </div>
             )
           }
@@ -1715,7 +1566,6 @@ export function AppRoot() {
                   ref={previewRef}
                   code={item.js}
                   readOnly={!!item.isReadOnly}
-                  css={previewCss}
                   // Dark appearance renders the diagram with core's native dark theme;
                   // ExportDialog reads the same theme from the export snapshot.
                   theme={previewTheme}

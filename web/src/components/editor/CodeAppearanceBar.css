@@ -5,10 +5,10 @@
 
 .code-appearance-bar {
   /* One slot at the bottom of the left workspace (.editor-source-pane), 12px
-     above the Custom CSS row: that row is 44px tall with a 12px bottom margin
-     (globals.css), so 44 + 12 + 12 = 68. The same slot is kept when Custom CSS
-     expands. left/right are set inline from the live code text edge and code
-     column; these are fallbacks before the first measurement. */
+     above the Help / Report a bug row: that row is 44px tall with a 12px bottom
+     margin (globals.css), so 44 + 12 + 12 = 68. left/right are set inline from
+     the live code text edge and code column; these are fallbacks before the
+     first measurement. */
   position: absolute;
   right: 12px;
   bottom: 68px;

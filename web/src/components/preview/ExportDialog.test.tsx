@@ -14,7 +14,7 @@ vi.mock('../../services/renderExport', async (importOriginal) => ({
 }));
 vi.mock('../../services/download', () => ({ downloadBlob: downloadBlobMock }));
 
-const snapshot: PreviewExportSnapshot = { code: 'A->B: Hello', css: '', theme: 'theme-dark', renderMode: 'html' };
+const snapshot: PreviewExportSnapshot = { code: 'A->B: Hello', theme: 'theme-dark', renderMode: 'html' };
 const onOpenChange = vi.fn();
 
 function deferred<T>() {
@@ -34,12 +34,6 @@ beforeAll(() => {
 async function chooseOption(name: string, option: string) {
   await userEvent.click(screen.getByRole('combobox', { name }));
   await userEvent.click(await screen.findByRole('option', { name: option }));
-}
-
-async function expectSvgDisabled() {
-  await userEvent.click(screen.getByRole('combobox', { name: 'Export format' }));
-  expect(await screen.findByRole('option', { name: 'SVG image' })).toHaveAttribute('aria-disabled', 'true');
-  await userEvent.keyboard('{Escape}');
 }
 
 beforeEach(() => {
@@ -68,8 +62,8 @@ describe('ExportDialog', () => {
     expect(downloadBlobMock).not.toHaveBeenCalled();
   });
 
-  it('chooses the persisted theme by keyboard and skips disabled SVG without leaving the dialog', async () => {
-    render(<ExportDialog open onOpenChange={onOpenChange} snapshot={{ ...snapshot, css: '.participant{color:blue}' }} title="Example" />);
+  it('chooses the persisted theme and SVG by keyboard without leaving the dialog', async () => {
+    render(<ExportDialog open onOpenChange={onOpenChange} snapshot={snapshot} title="Example" />);
     const theme = screen.getByRole('combobox', { name: 'Export theme' });
     theme.focus();
     await userEvent.keyboard('{ArrowDown}{End}{Enter}');
@@ -78,24 +72,23 @@ describe('ExportDialog', () => {
     const format = screen.getByRole('combobox', { name: 'Export format' });
     format.focus();
     await userEvent.keyboard('{ArrowDown}{End}{Enter}');
-    expect(format).toHaveTextContent('PNG image');
+    expect(format).toHaveTextContent('SVG image');
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it('keeps styled HTML exports on PNG with an explicit CSS compatibility explanation', async () => {
-    const styled = { ...snapshot, css: '#diagram .sequence-diagram .participant { background: blue; }' };
+  it('offers SVG for a template diagram and shows no custom CSS hint', async () => {
+    const styled = { ...snapshot, theme: 'theme-ws-blue' as const, renderMode: 'svg' as const };
     render(<ExportDialog open onOpenChange={onOpenChange} snapshot={styled} title="Styled" initialFormat="svg" />);
     await screen.findByRole('img', { name: 'Diagram export preview' });
-    await expectSvgDisabled();
-    expect(screen.getByRole('combobox', { name: 'Export format' })).toHaveTextContent('PNG image');
-    expect(screen.getByText(/use PNG to preserve custom CSS/i)).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Export format' })).toHaveTextContent('SVG image');
+    expect(screen.queryByText(/custom CSS/i)).not.toBeInTheDocument();
   });
 
   it('keeps download unavailable until the frozen, styled snapshot preview resolves', async () => {
     const user = userEvent.setup();
     const preview = deferred<string>();
     const onExported = vi.fn();
-    const styledSnapshot = Object.freeze({ ...snapshot, css: '.participant { color: red; }' });
+    const styledSnapshot = Object.freeze({ ...snapshot, theme: 'theme-ws-blue' as const });
     renderExportMock.mockReturnValueOnce(preview.promise);
     render(<ExportDialog open onOpenChange={onOpenChange} snapshot={styledSnapshot} title="Example" onExported={onExported} />);
 
@@ -111,7 +104,7 @@ describe('ExportDialog', () => {
     await act(async () => preview.resolve('data:image/png;base64,iVBORw0KGgo='));
     expect(screen.getByRole('img', { name: 'Diagram export preview' })).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=');
     expect(screen.getByRole('button', { name: 'Download PNG' })).toBeEnabled();
-    expect(styledSnapshot).toEqual({ ...snapshot, css: '.participant { color: red; }' });
+    expect(styledSnapshot).toEqual({ ...snapshot, theme: 'theme-ws-blue' });
   });
 
   it('shows a rejected preview without success and retries when the dialog is reopened', async () => {

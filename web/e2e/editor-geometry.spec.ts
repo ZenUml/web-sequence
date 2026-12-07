@@ -1,8 +1,8 @@
 // Approved Figma gutter/row geometry for the code workspace (Light 32:4370, Dark
 // 32:4188; exports editor-gutter-final-{light,dark}.png). At 1440x960:
 // - Code workspace x16..368, y68..948; preview card x392, y68..948.
-// - The DSL code area ends at y904, where the Custom CSS footer (and its divider,
-//   x16..368) begins.
+// - The DSL code area ends at y904, where the source footer (Help, Report a bug;
+//   its divider runs x16..368) begins.
 // - A 32px line-number lane starts at the code area's left edge, then a 16px fold
 //   column (Figma F55, 128:5164); code starts 52px right of the edge (x68), for
 //   1, 2 and 3 digit line numbers alike.
@@ -19,6 +19,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 const SAMPLE = 'Alice->Bob: Hello\nBob->Alice: Hi back';
+// x of the "Help" label in the source footer.
+const HELP_X = 28;
 
 async function setDoc(page: Page, doc: string): Promise<void> {
   await clearEditor(page);
@@ -85,30 +87,30 @@ async function geometry(page: Page) {
 }
 
 for (const appearance of ['light', 'dark'] as const) {
-  test(`${appearance}: workspace, preview and Custom CSS footer edges`, async ({ page }) => {
+  test(`${appearance}: workspace, preview and source footer edges`, async ({ page }) => {
     await setAppearance(page, appearance);
     await setDoc(page, SAMPLE);
     const g = await geometry(page);
     expect(g.editor).toMatchObject({ x: 16, y: 68, w: 352 });
     expect(g.editor!.bottom).toBe(904);
-    // The footer row (its top border is the divider) holds the collapse toggle.
-    const footer = page.locator('.editor-css-panel-strip');
-    await expect(footer.getByTestId('css-panel-strip')).toBeVisible();
+    // The footer row (its top border is the divider) holds Help and Report a bug.
+    const footer = page.getByTestId('editor-source-footer');
+    await expect(footer.getByTestId('footer-help')).toBeVisible();
     const strip = (await footer.boundingBox())!;
     expect(strip).toMatchObject({ x: 16, y: 904, width: 352 });
     expect(strip.y + strip.height).toBe(948);
     const divider = await footer.evaluate((el) => getComputedStyle(el).borderTopWidth);
     expect(divider).toBe('1px');
-    // Footer content keeps the design's insets inside the flush divider: label text
-    // starts at x50 and "Report a bug" ink ends at x344 (its text box ends 2px later,
-    // at x346, after the final glyph's side bearing).
+    // Footer content keeps the design's insets inside the flush divider: "Help" text
+    // starts at HELP_X and "Report a bug" ink ends at x344 (its text box ends 2px
+    // later, at x346, after the final glyph's side bearing).
     const text = await footer.evaluate((el) => {
       const box = (node: Element) => { const r = document.createRange(); r.selectNodeContents(node); return r.getBoundingClientRect(); };
-      const label = [...el.querySelectorAll('*')].find((n) => n.childElementCount === 0 && n.textContent?.trim() === 'Custom CSS') ?? el;
+      const label = [...el.querySelectorAll('*')].find((n) => n.childElementCount === 0 && n.textContent?.trim() === 'Help') ?? el;
       const bug = [...el.querySelectorAll('*')].find((n) => n.childElementCount === 0 && n.textContent?.trim() === 'Report a bug') ?? el;
       return { labelX: box(label).x, bugRight: box(bug).right };
     });
-    expect(Math.abs(text.labelX - 50)).toBeLessThanOrEqual(1);
+    expect(Math.abs(text.labelX - HELP_X)).toBeLessThanOrEqual(1);
     expect(Math.abs(text.bugRight - 346)).toBeLessThanOrEqual(1);
     const preview = (await page.locator('.editor-preview-panel').first().boundingBox())!;
     expect(preview).toMatchObject({ x: 392, y: 68 });
@@ -201,10 +203,10 @@ test('narrow view keeps the lane and code offset relative to the editor', async 
   expect(g.gutters!.w).toBe(48);
   expect(g.codeX - g.editor!.x).toBe(52);
   expect(g.firstLine!.y).toBe(g.editor!.y);
-  // The collapsed footer fits: toggle and "Report a bug" neither clip nor overlap.
-  const footer = await page.locator('.editor-css-panel-strip').evaluate((el) => {
+  // The footer fits: Help and "Report a bug" neither clip nor overlap.
+  const footer = await page.getByTestId('editor-source-footer').evaluate((el) => {
     const strip = el.getBoundingClientRect();
-    const toggle = el.querySelector('[data-testid="css-panel-strip"]')!.getBoundingClientRect();
+    const toggle = el.querySelector('[data-testid="footer-help"]')!.getBoundingClientRect();
     const bugEl = el.querySelector('.editor-report-bug') as HTMLElement;
     const bug = bugEl.getBoundingClientRect();
     return { stripRight: strip.right, toggleRight: toggle.right, bugLeft: bug.left, bugRight: bug.right, bugClipped: bugEl.scrollWidth > bugEl.clientWidth, bugName: bugEl.getAttribute('aria-label') };

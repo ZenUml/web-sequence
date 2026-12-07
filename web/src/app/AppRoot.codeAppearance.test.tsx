@@ -9,7 +9,7 @@ import { LS_KEYS, APP_VERSION } from '../config/constants';
 
 // ─── CodeEditor capture mock ──────────────────────────────────────────────────
 // Mirrors AppRoot.editorWiring.test.tsx: CodeEditor is mocked to record the props
-// each instance receives (DSL/CSS distinguished by `language`) and its mounts.
+// each instance receives (keyed by `language`) and its mounts.
 const captured: Record<string, Record<string, unknown>> = {};
 const mounts: Record<string, number> = {};
 vi.mock('../editor/CodeEditor', async () => {
@@ -124,12 +124,12 @@ beforeEach(() => {
   window.localStorage.setItem(LS_KEYS.lastSeenVersion, JSON.stringify(APP_VERSION));
 });
 
-async function bootWithCssOpen() {
+async function boot() {
   render(<AppRoot />);
   await screen.findByTestId('dsl-editor');
-  fireEvent.click(await screen.findByTestId('css-panel-strip'));
   await waitFor(() => expect(captured.dsl).toBeDefined());
-  await waitFor(() => expect(captured.css).toBeDefined());
+  // Custom CSS was removed: the DSL editor is the only code editor.
+  expect(captured.css).toBeUndefined();
 }
 
 const stored = (key: string) => JSON.parse(window.localStorage.getItem(key) ?? 'null');
@@ -137,28 +137,26 @@ const stored = (key: string) => JSON.parse(window.localStorage.getItem(key) ?? '
 describe('AppRoot — inline code appearance bar', () => {
   it('renders one bar inside the code area, reflecting stored settings', async () => {
     useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS, editorTheme: 'monokai', fontSize: 13 } });
-    await bootWithCssOpen();
+    await boot();
     expect(screen.getAllByTestId('code-appearance-bar')).toHaveLength(1);
     expect(screen.getByTestId('code-theme-select')).toHaveTextContent('Monokai');
     expect(screen.getByTestId('code-font-size-value')).toHaveTextContent('13');
   });
 
-  it('+/- updates BOTH editors immediately and persists via the settings path, without remounting', async () => {
-    await bootWithCssOpen();
+  it('+/- updates the editor immediately and persists via the settings path, without remounting', async () => {
+    await boot();
     const before = { ...mounts };
     const initialSize = DEFAULT_SETTINGS.fontSize;
     expect(captured.dsl.fontSize).toBe(initialSize);
 
     fireEvent.click(screen.getByTestId('code-font-increase'));
     await waitFor(() => expect(captured.dsl.fontSize).toBe(initialSize + 1));
-    expect(captured.css.fontSize).toBe(initialSize + 1);
     expect(useSettingsStore.getState().settings.fontSize).toBe(initialSize + 1);
     await waitFor(() => expect(stored('fontSize')).toBe(initialSize + 1));
 
     fireEvent.click(screen.getByTestId('code-font-decrease'));
     fireEvent.click(screen.getByTestId('code-font-decrease'));
-    await waitFor(() => expect(captured.css.fontSize).toBe(initialSize - 1));
-    expect(captured.dsl.fontSize).toBe(initialSize - 1);
+    await waitFor(() => expect(captured.dsl.fontSize).toBe(initialSize - 1));
     await waitFor(() => expect(stored('fontSize')).toBe(initialSize - 1));
 
     expect(mounts).toEqual(before);
@@ -166,40 +164,35 @@ describe('AppRoot — inline code appearance bar', () => {
 
   it('explicit theme persists, survives a global appearance toggle, and Follow app restores ink', async () => {
     const user = userEvent.setup();
-    await bootWithCssOpen();
+    await boot();
     const before = { ...mounts };
     expect(captured.dsl.themeId).toBe('ink');
 
     await user.click(screen.getByTestId('code-theme-select'));
     await user.click(await screen.findByTestId('code-theme-option-dracula'));
     await waitFor(() => expect(captured.dsl.themeId).toBe('dracula'));
-    expect(captured.css.themeId).toBe('dracula');
     await waitFor(() => expect(stored('editorTheme')).toBe('dracula'));
 
     // Global appearance change leaves the explicit code theme alone.
     fireEvent.click(screen.getByTestId('header-appearance'));
     await waitFor(() => expect(useSettingsStore.getState().settings.appearance).toBe('dark'));
     expect(captured.dsl.themeId).toBe('dracula');
-    expect(captured.css.themeId).toBe('dracula');
     expect(stored('editorTheme')).toBe('dracula');
 
     await user.click(screen.getByTestId('code-theme-select'));
     await user.click(await screen.findByTestId('code-theme-option-ink'));
     await waitFor(() => expect(captured.dsl.themeId).toBe('ink'));
-    expect(captured.css.themeId).toBe('ink');
     await waitFor(() => expect(stored('editorTheme')).toBe('ink'));
 
     expect(mounts).toEqual(before);
   });
 
-  it('does not touch the DSL or CSS content', async () => {
-    await bootWithCssOpen();
+  it('does not touch the DSL content', async () => {
+    await boot();
     const dsl = captured.dsl.value;
-    const css = captured.css.value;
     expect(typeof dsl).toBe('string');
     fireEvent.click(screen.getByTestId('code-font-increase'));
     await waitFor(() => expect(captured.dsl.fontSize).toBe(DEFAULT_SETTINGS.fontSize + 1));
     expect(captured.dsl.value).toBe(dsl);
-    expect(captured.css.value).toBe(css);
   });
 });

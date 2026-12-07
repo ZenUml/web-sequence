@@ -37,16 +37,14 @@ not the pure logic.
 
 ---
 
-## 1. CSS editor & custom-CSS gate
+## 1. Stored CSS (custom CSS removed)
+
+Custom CSS editing was removed. Stored `css` / `cssMode` are user data and stay as stored.
 
 | ID | Behavior | Method | Dep | Pri |
 |----|----------|--------|-----|-----|
-| CSS-1 | CSS pane expands/collapses ("Custom CSS · click to expand" footer) | Click footer; assert CSS CodeMirror surface visible/hidden | UI | P1 |
-| CSS-2 | CSS mode select offers CSS/SCSS/Sass/Less/Stylus/ACSS | Open mode select; assert all 6 options | UI | P1 |
-| CSS-3 | SCSS/Less/Stylus source transpiles → preview reflects compiled CSS | Enter `$c:red; .label{color:$c}` (scss); assert preview label color | UI | P1 |
-| CSS-4 | ACSS mode reveals the Atomic-CSS settings entry; opens `AtomicCssSettingsModal` | Switch mode→acss; click settings; assert modal | UI | P2 |
-| CSS-5 | Non-plain CSS mode gated behind Plus for signed-out/free users (→ pricing) | Switch to scss while free; assert pricing/upgrade prompt (`cssGated`) | AUTH | P1 |
-| CSS-6 | Prettier-format CSS (Ctrl+Shift+F) reformats the CSS buffer | Type minified CSS; press shortcut; assert formatted | UI | P2 |
+| CSS-KEEP-1 | Saving an item with author CSS keeps css, cssMode, cssSettings; preview ignores the CSS | Seed item; edit DSL; save; read Firestore doc | AUTH | P1 |
+| CSS-KEEP-2 | An item with a bundled template's CSS draws that template's SVG theme and keeps its CSS | Seed Blue CSS item; assert SVG paint; save; read doc | AUTH | P1 |
 
 ## 2. Preview controls
 
@@ -100,7 +98,7 @@ not the pure logic.
 | ID | Behavior | Method | Dep | Pri |
 |----|----------|--------|-----|-----|
 | TPL-1 | "Browse templates" opens the full `CreateNewModal` picker | Hub→Browse templates; assert modal grid | UI | P1 |
-| TPL-2 | Each template (Basic, B&W, Blue, starUML, Blank) loads its DSL+CSS and opens editor | For each card: select; assert editor DSL matches template | UI | P1 |
+| TPL-2 | Each template (Basic, B&W, Blue, starUML, Blank) loads its DSL (+ SVG theme) and opens editor | For each card: select; assert editor DSL matches template | UI | P1 |
 | TPL-3 | Template previews render the schematic CSS thumbnail | Assert each card shows a styled preview | UI | P2 |
 
 ## 7. Settings (beyond font-size)
@@ -250,7 +248,7 @@ not the pure logic.
 
 | Bucket | Cases | Runnable today (signed-out, live deploy) |
 |--------|-------|-------------------------------------------|
-| `UI` (pure browser) | CSS-1..4/6, PRV-1..4/6..8, PG-*, LIB-1..8(local), TPL-*, SET-1..6/8, PST-1/5, EXP-1..5, SUB-1/6, HDR-1..3/5, KB-*, EMB-2..4, MOD-*, ANL-1/3, NET-1 | **Yes** — biggest immediate win; add as new root specs |
+| `UI` (pure browser) | PRV-1..4/6..8, PG-*, LIB-1..8(local), TPL-*, SET-1..6/8, PST-1/5, EXP-1..5, SUB-1/6, HDR-1..3/5, KB-*, EMB-2..4, MOD-*, ANL-1/3, NET-1 | **Yes** — biggest immediate win; add as new root specs |
 | `MOBILE` | PRV-5, MOB-1..4 | Yes (Playwright device project) |
 | `AUTH` | AUTH-*, IOL-*, SET-7, PST-2, SHR-1, SUB-3/5, HDR-6 | Needs Firebase **Auth emulator** / test account |
 | `CLOUD` | FLD-*, PST-3/4, SHR-2..8, SUB-4, HDR-4, EMB-1, NET-2 | Needs **Firestore + functions emulator** |

@@ -1,4 +1,4 @@
-import { usesTemplateLightBase } from '../domain/templates';
+import { documentThemeFor } from '../domain/templates';
 import type { Appearance } from '../domain/types';
 import type { RenderOptions } from '../preview/previewProtocol';
 
@@ -31,8 +31,11 @@ export function readStoredAppearance(): Appearance {
   }
 }
 
-// Keep a bundled light template light while the application workspace stays dark.
-export function previewThemeFor(appearance: Appearance, documentCss = ''): RenderOptions['theme'] {
-  if (usesTemplateLightBase(documentCss)) return 'theme-default';
-  return appearance === 'dark' ? 'theme-dark' : 'theme-default';
+// A bundled style template keeps its own look in both appearances. Every other
+// diagram follows the app appearance; stored custom CSS is ignored.
+export function previewThemeFor(
+  appearance: Appearance,
+  document: { theme?: unknown; css?: string | null } = {},
+): RenderOptions['theme'] {
+  return documentThemeFor(document) ?? (appearance === 'dark' ? 'theme-dark' : 'theme-default');
 }

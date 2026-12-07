@@ -10,7 +10,7 @@ import { CodeEditor } from './CodeEditor';
 
 it('renders a lint diagnostic gutter marker for provided errors', async () => {
   const { container } = render(
-    <CodeEditor value={'A.b\nbad'} language="css" onChange={() => {}} testId="css-editor"
+    <CodeEditor value={'A.b\nbad'} language="dsl" onChange={() => {}} testId="dsl-editor"
       diagnostics={[{ lineNumber: 1, message: 'boom' }]} />,
   );
   await Promise.resolve();
@@ -44,31 +44,12 @@ describe('CodeEditor', () => {
     expect(container.querySelector('.cm-content')).toBeTruthy();
   });
 
-  // Invoke the real inline Mod-Shift-f run handler from the live keymap facet.
-  // (CM's keyName matching via runScopeHandlers is unreliable under jsdom; pulling
-  // the actual binding and calling its `run` exercises the exact CodeEditor code.)
-  function runFormatBinding(view: EditorView): boolean {
-    const all = ([] as { key?: string; run?: (v: EditorView) => boolean }[]).concat(
-      ...view.state.facet(keymap),
-    );
-    const binding = all.find((b) => b.key === 'Mod-Shift-f');
-    expect(binding).toBeTruthy();
-    return binding!.run!(view);
-  }
-
-  it('Mod-Shift-f formats a writable CSS editor exactly once (FIX 6b: no double-fire)', async () => {
-    const onChange = vi.fn();
+  it('binds no CSS format command (custom CSS was removed)', async () => {
     const ref = createRef<ReactCodeMirrorRef>();
-    render(<CodeEditor ref={ref} value=".a{color:red}" language="css" onChange={onChange} testId="css-editor" />);
+    render(<CodeEditor ref={ref} value="A.b()" language="dsl" onChange={() => {}} testId="dsl-editor" />);
     await waitFor(() => expect(ref.current?.view).toBeTruthy());
-    const view = ref.current!.view!;
-    expect(view.state.readOnly).toBe(false);
-    expect(runFormatBinding(view)).toBe(true); // handler claims the key
-    // @uiw passes (value, viewUpdate); assert on the first arg only.
-    await waitFor(() => expect(onChange).toHaveBeenCalled());
-    expect(onChange.mock.calls[0][0]).toBe('.a {\n  color: red;\n}\n');
-    // The dispatched doc change is the SOLE onChange source — no extra explicit call.
-    expect(onChange).toHaveBeenCalledTimes(1);
+    const all = ([] as { key?: string }[]).concat(...ref.current!.view!.state.facet(keymap));
+    expect(all.some((b) => b.key === 'Mod-Shift-f')).toBe(false);
   });
 
   // The DSL editor's onZoneChange feeds the context-sensitive Hint Bar. It's an
@@ -197,59 +178,5 @@ describe('CodeEditor', () => {
     view.dispatch({ changes: { from: 0, insert: 'X' } });
     expect(second).toHaveBeenCalled();
     expect(first).not.toHaveBeenCalled();
-  });
-
-  // Custom CSS is gated (sign-in / Plus). The gate used to run in onChange, AFTER the
-  // keystroke had already landed in the buffer; the store and preview stayed empty
-  // but the editor kept the stray text. editGuard must veto the edit before it lands.
-  it('editGuard returning false keeps the buffer unchanged and is asked once per edit', async () => {
-    const onChange = vi.fn();
-    const editGuard = vi.fn(() => false);
-    const ref = createRef<ReactCodeMirrorRef>();
-    render(
-      <CodeEditor ref={ref} value=".a{}" language="css" onChange={onChange} testId="css-editor" editGuard={editGuard} />,
-    );
-    await waitFor(() => expect(ref.current?.view).toBeTruthy());
-    const view = ref.current!.view!;
-    view.dispatch({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type' });
-    expect(view.state.doc.toString()).toBe('.a{}');
-    expect(editGuard).toHaveBeenCalledTimes(1);
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
-  it('editGuard returning true lets edits through, and external value syncs bypass it', async () => {
-    const onChange = vi.fn();
-    const editGuard = vi.fn(() => false);
-    const ref = createRef<ReactCodeMirrorRef>();
-    const { rerender } = render(
-      <CodeEditor ref={ref} value="" language="css" onChange={onChange} testId="css-editor" editGuard={editGuard} />,
-    );
-    await waitFor(() => expect(ref.current?.view).toBeTruthy());
-    const view = ref.current!.view!;
-    // A new value from the parent (e.g. loading another page) is not a user edit:
-    // it must sync even while the guard would refuse edits.
-    rerender(<CodeEditor ref={ref} value=".loaded{}" language="css" onChange={onChange} testId="css-editor" editGuard={editGuard} />);
-    await waitFor(() => expect(view.state.doc.toString()).toBe('.loaded{}'));
-    expect(editGuard).not.toHaveBeenCalled();
-
-    editGuard.mockReturnValue(true);
-    view.dispatch({ changes: { from: 0, insert: 'b' }, userEvent: 'input.type' });
-    expect(view.state.doc.toString()).toBe('b.loaded{}');
-    expect(onChange).toHaveBeenCalledWith('b.loaded{}');
-  });
-
-  it('Mod-Shift-f does NOT format/mutate a read-only (ACSS) editor (FIX 6a)', async () => {
-    const onChange = vi.fn();
-    const ref = createRef<ReactCodeMirrorRef>();
-    render(<CodeEditor ref={ref} value=".a{color:red}" language="css" onChange={onChange} testId="css-editor" readOnly />);
-    await waitFor(() => expect(ref.current?.view).toBeTruthy());
-    const view = ref.current!.view!;
-    expect(view.state.readOnly).toBe(true);
-    // FIX 6a: the guard returns false immediately — the key is NOT claimed and
-    // formatCss is never invoked.
-    expect(runFormatBinding(view)).toBe(false);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(onChange).not.toHaveBeenCalled();
-    expect(view.state.doc.toString()).toBe('.a{color:red}'); // unchanged
   });
 });
