@@ -30,6 +30,7 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { ZenumlLspClient, type LspDiagnostic } from './lspClient';
+import { friendlyDiagnosticMessage } from './diagnosticMessage';
 
 type Doc = EditorView['state']['doc'];
 
@@ -185,7 +186,7 @@ export function lspDiagnosticsLinter(getDiagnostics: () => LspDiagnostic[]): Ext
           from,
           to,
           severity: d.severity === 1 ? 'error' : d.severity === 2 ? 'warning' : 'info',
-          message: d.message,
+          message: friendlyDiagnosticMessage(d.message),
           source: d.source || 'zenuml',
         };
       });

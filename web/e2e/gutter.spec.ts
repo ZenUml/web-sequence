@@ -111,7 +111,7 @@ test('gutter: lint marker element itself is a >=12px hover target (glyph stays s
   expect(m.coversRow).toBe(true); // the hover target spans the whole row height
   // Pointer at the target's corner (outside the 10px glyph) still opens the message.
   await page.mouse.move(m.x + 1, m.y + 1);
-  await expect(page.locator('.cm-tooltip-lint').first()).toContainText('Expecting end of file');
+  await expect(page.locator('.cm-tooltip-lint').first()).toContainText('Unexpected `!`.');
 });
 
 test('gutter: diagnostics are reachable from the keyboard (lint panel, next diagnostic)', async ({ page }) => {
@@ -121,7 +121,7 @@ test('gutter: diagnostics are reachable from the keyboard (lint panel, next diag
   const sel = await page.evaluate(() => window.getSelection()!.toString());
   expect(sel.length).toBeGreaterThan(0);
   await page.keyboard.press('ControlOrMeta+Shift+m'); // openLintPanel
-  await expect(page.locator('.cm-panel-lint')).toContainText('Expecting end of file');
+  await expect(page.locator('.cm-panel-lint')).toContainText('Expecting end of file but found `!`.');
 });
 
 test('lint tooltip is readable in dark appearance (dark surface, light text)', async ({ page }) => {
@@ -132,7 +132,7 @@ test('lint tooltip is readable in dark appearance (dark surface, light text)', a
   await expect(marker).toBeVisible({ timeout: 15000 });
   await marker.hover();
   const tooltip = page.locator('.cm-tooltip-lint').first();
-  await expect(tooltip).toContainText('Expecting end of file');
+  await expect(tooltip).toContainText('Unexpected `!`.');
   const colors = await tooltip.evaluate((el) => {
     const box = el.closest('.cm-tooltip') as HTMLElement;
     const text = el.querySelector('.cm-diagnostic') as HTMLElement;
