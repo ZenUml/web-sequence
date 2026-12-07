@@ -482,8 +482,11 @@ test.describe('J. negative / edge', () => {
     // top-level token, so it reports one diagnostic per stray token, all on this line.
     await expect.poll(() => gutterErrorCount(page)).toBe(1);
     const messages = await errorMessages(page);
-    expect(messages[0]).toContain('Expecting end of file but found `!`.');
-    for (const m of messages) expect(m).toContain('Expecting end of file but found');
+    // Since @zenuml/core 4.17 the server uses the renderer's ANTLR parser; the editor
+    // shortens its messages and never shows ANTLR's expected-token list.
+    // Each tooltip reads "<message>\nzenuml" (the diagnostic source label).
+    expect(messages[0]).toMatch(/^Unexpected `!`\.\n/);
+    for (const m of messages) expect(m).toMatch(/^Unexpected `[^`]+`\.\n/);
     await expect.poll(() => getEditorText(page)).toContain('!!!');
   });
 

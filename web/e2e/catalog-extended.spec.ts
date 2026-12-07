@@ -811,12 +811,12 @@ test.describe("R. Syntax highlighting tags", () => {
       await clearEditor(page);
       await page.keyboard.type('while(true) {');
       await page.keyboard.press('Enter');
-      await page.keyboard.type('A.m(7): "label"');
+      await page.keyboard.type('A.m(7, "label")');
       await page.waitForTimeout(300);
       const base = await baseColor(page);
       const spans = await tokenSpans(page);
       const num = spans.find((s) => s.text === '7')?.color;
-      const str = spans.find((s) => s.text.includes('label'))?.color;
+      const str = spans.find((s) => s.text === '"label"')?.color;
       expect(num).toBe(base);
       expect(str).toBeTruthy();
       expect(str).not.toBe(base);
@@ -1078,7 +1078,9 @@ test.describe("U. Negative / edge / comments / no-false-positives", () => {
       // top-level token and reports each one; the first still names the leading `!`.
       await expect.poll(() => errorMarkerCount(page)).toBeGreaterThan(0);
       const messages = await errorMessages(page);
-      expect(messages[0]).toContain('Expecting end of file but found `!`.');
+      // Since @zenuml/core 4.17: the renderer's ANTLR message, shortened by the editor.
+      expect(messages[0]).toMatch(/^Unexpected `!`\.\n/);
+      for (const m of messages) expect(m).not.toMatch(/expecting|[{}]/);
       await expect.poll(() => getEditorText(page)).toContain('!!!');
     });
 
@@ -1262,7 +1264,7 @@ test.describe('W. i18n / quotes / special chars / long DSL', () => {
     // Hover only the first range: the second covers the low surrogate alone and
     // shows no tooltip of its own.
     await page.getByTestId('dsl-editor').locator('.cm-lintRange-error').first().hover();
-    await expect(page.locator('.cm-tooltip-lint').first()).toContainText('Expecting end of file but found `\ud83d`.');
+    await expect(page.locator('.cm-tooltip-lint').first()).toContainText('Unexpected `@Actor \ud83d`.');
     await page.mouse.move(0, 0);
     await page.keyboard.press('Enter');
     await page.keyboard.type('@Actor Bob');

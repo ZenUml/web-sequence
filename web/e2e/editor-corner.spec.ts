@@ -116,5 +116,5 @@ test('light card: the lint marker on line 1 still opens its message at its top-l
   await expect(marker).toBeVisible({ timeout: 15000 });
   const box = (await marker.boundingBox())!;
   await page.mouse.move(box.x + 1, box.y + 1);
-  await expect(page.locator('.cm-tooltip-lint').first()).toContainText('Expecting end of file');
+  await expect(page.locator('.cm-tooltip-lint').first()).toContainText('Unexpected `!`.');
 });
