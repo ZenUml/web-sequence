@@ -4,15 +4,14 @@ import { render, act, fireEvent } from '@testing-library/react';
 
 vi.mock('@zenuml/core/dist/zenuml?url', () => ({ default: '/zenuml-test-url.js' }));
 
-import { TEMPLATES } from '../domain/templates';
-import { computeCss } from './transpilers';
+import { TEMPLATE_THEME_BY_ID } from '../domain/templates';
 import { PreviewFrame, type PreviewHandle } from './PreviewFrame';
 
 describe('PreviewFrame', () => {
   beforeEach(() => vi.restoreAllMocks());
 
   it('keeps camera scrollbars in the host and preserves the iframe across presentation', () => {
-    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const props = { code: 'A.b', stickyOffset: 0 };
     const { container, rerender } = render(<PreviewFrame {...props} />);
     const iframe = container.querySelector('iframe')!;
     const srcdoc = iframe.getAttribute('srcdoc');
@@ -32,7 +31,7 @@ describe('PreviewFrame', () => {
 
   it('accepts Escape only from its own iframe while presenting, without replacing the iframe', () => {
     const onExitPresentation = vi.fn();
-    const props = { code: 'A.b', css: '', stickyOffset: 0, onExitPresentation };
+    const props = { code: 'A.b', stickyOffset: 0, onExitPresentation };
     const { container, rerender } = render(<PreviewFrame {...props} fit />);
     const iframe = container.querySelector('iframe')!;
     const send = (source: MessageEventSource | null) => act(() => {
@@ -51,61 +50,60 @@ describe('PreviewFrame', () => {
     expect(onExitPresentation).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['black-white', 'blue', 'starUMLTheme'])('keeps real compiled %s template CSS on the compatible renderer when mobile requests SVG', async (id) => {
-    const item = TEMPLATES.find(t => t.id === id)!.item;
-    const { code: css } = await computeCss(item.css!, item.cssMode!, item.cssSettings);
-    const ref = createRef<PreviewHandle>();
-    const { container } = render(<PreviewFrame ref={ref} code={item.js!} css={css} stickyOffset={0} svgMode readOnly />);
-    const iframe = container.querySelector('iframe')!;
-    const post = vi.fn();
-    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
-    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })));
-    const message = post.mock.calls.find(([m]) => m.type === 'render')![0];
-    expect(message.options.renderMode).toBe('html');
-    expect(message.options.enableParticipantStyleEditing).toBe(false);
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateCss', css }), '*');
-    act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'rendered', token: message.token } })));
-    expect(ref.current!.getExportSnapshot()).toMatchObject({ code: item.js, css, renderMode: 'html' });
+  it.each(Object.values(TEMPLATE_THEME_BY_ID))('draws %s with native SVG: natural size on desktop, fit-width on phones', (theme) => {
+    for (const [svgMode, layout] of [[false, 'natural'], [true, 'fit-width']] as const) {
+      const ref = createRef<PreviewHandle>();
+      const { container, unmount } = render(<PreviewFrame ref={ref} code="A.b" theme={theme} stickyOffset={0} svgMode={svgMode} />);
+      const iframe = container.querySelector('iframe')!;
+      const post = vi.fn();
+      Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
+      act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })));
+      const message = post.mock.calls.find(([m]) => m.type === 'render')![0];
+      expect(message.options).toMatchObject({ theme, renderMode: 'svg', svgLayout: layout, enableParticipantStyleEditing: false });
+      expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'updateCss' }), '*');
+      act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'rendered', token: message.token } })));
+      expect(ref.current!.getExportSnapshot()).toEqual({ code: 'A.b', theme, renderMode: 'svg' });
+      unmount();
+    }
   });
 
-  it('switches blank SVG → custom CSS HTML → blank SVG without remount, stale ack or hidden-edit export', () => {
+  it('switches default HTML → template SVG → default HTML on desktop without remount or stale-ack export', () => {
     const ref = createRef<PreviewHandle>();
-    const base = { code: 'A.b', css: '', stickyOffset: 0, svgMode: true, readOnly: true, autoPreview: false };
+    const base = { code: 'A.b', stickyOffset: 0, autoPreview: false };
     const { container, rerender } = render(<PreviewFrame ref={ref} {...base} />);
     const iframe = container.querySelector('iframe')!;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
     const send = (data: unknown) => act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data })));
     const latest = () => post.mock.calls.filter(([m]) => m.type === 'render').at(-1)![0];
-    send({ type: 'ready' }); const svg = latest();
-    send({ type: 'rendered', token: svg.token });
-    expect(ref.current!.getExportSnapshot()?.renderMode).toBe('svg');
-    rerender(<PreviewFrame ref={ref} {...base} code="Unsaved.edit" css=".participant{background:red}" />);
-    const html = latest();
-    expect(html.options).toMatchObject({ renderMode: 'html', enableParticipantStyleEditing: false });
-    expect(html.code).toBe('A.b');
+    send({ type: 'ready' }); const html = latest();
+    expect(html.options).toMatchObject({ renderMode: 'html', enableParticipantStyleEditing: true });
+    send({ type: 'rendered', token: html.token });
+    expect(ref.current!.getExportSnapshot()?.renderMode).toBe('html');
+    rerender(<PreviewFrame ref={ref} {...base} code="Unsaved.edit" theme="theme-ws-blue" />);
+    const svg = latest();
+    expect(svg.options).toMatchObject({ renderMode: 'svg', theme: 'theme-ws-blue', enableParticipantStyleEditing: false });
+    expect(svg.code).toBe('A.b');
     expect(container.querySelector('iframe')).toBe(iframe);
     expect(ref.current!.getExportSnapshot()).toBeNull();
-    send({ type: 'rendered', token: svg.token });
-    expect(ref.current!.getExportSnapshot()).toBeNull();
     send({ type: 'rendered', token: html.token });
-    expect(ref.current!.getExportSnapshot()).toMatchObject({ renderMode: 'html', code: 'A.b', css: '.participant{background:red}' });
-    rerender(<PreviewFrame ref={ref} {...base} />);
-    const cleared = latest();
-    expect(cleared.options.renderMode).toBe('svg');
     expect(ref.current!.getExportSnapshot()).toBeNull();
+    send({ type: 'rendered', token: svg.token });
+    expect(ref.current!.getExportSnapshot()).toMatchObject({ renderMode: 'svg', code: 'A.b', theme: 'theme-ws-blue' });
+    rerender(<PreviewFrame ref={ref} {...base} />);
+    expect(latest().options.renderMode).toBe('html');
     expect(container.querySelector('iframe')).toBe(iframe);
   });
 
   it('sets srcdoc with the assembled document', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe')!;
     expect(iframe).toBeTruthy();
     expect(iframe.getAttribute('srcdoc')).toContain('id="mounting-point"');
   });
 
   it('posts a render message after the iframe reports ready', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={7} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={7} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -123,7 +121,7 @@ describe('PreviewFrame', () => {
     { mode: 'presentation', props: { fit: true }, enabled: false },
     { mode: 'mobile SVG', props: { svgMode: true }, enabled: false },
   ])('posts participant style editing $enabled in $mode mode', ({ props, enabled }) => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} {...props} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} {...props} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -138,7 +136,7 @@ describe('PreviewFrame', () => {
   });
 
   it('turns participant style editing off in presentation and back on in the editor even with auto-preview off', () => {
-    const base = { code: 'A.b', css: '', stickyOffset: 0, autoPreview: false };
+    const base = { code: 'A.b', stickyOffset: 0, autoPreview: false };
     const { container, rerender } = render(<PreviewFrame {...base} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
@@ -164,7 +162,7 @@ describe('PreviewFrame', () => {
     const onCodeChange = vi.fn();
     const onConsole = vi.fn();
     const { container } = render(
-      <PreviewFrame code="A.b" css="" stickyOffset={0} onCodeChange={onCodeChange} onConsole={onConsole} />,
+      <PreviewFrame code="A.b" stickyOffset={0} onCodeChange={onCodeChange} onConsole={onConsole} />,
     );
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
@@ -177,51 +175,20 @@ describe('PreviewFrame', () => {
   });
 
   it('re-render after iframe reload uses the latest code, not the initial (stale-closure regression)', () => {
-    const { container, rerender } = render(<PreviewFrame code="A.b" css=".a{}" stickyOffset={0} />);
+    const { container, rerender } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
     act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
-    rerender(<PreviewFrame code="C.d" css=".a{}" stickyOffset={0} />); // code changed
+    rerender(<PreviewFrame code="C.d" stickyOffset={0} />); // code changed
     post.mockClear();
     act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); }); // reload re-readies
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'render', code: 'C.d' }), '*');
   });
 
-  it('posts updateCss (not a full render) when only css changes after ready', () => {
-    const { container, rerender } = render(<PreviewFrame code="A.b" css=".a{}" stickyOffset={0} />);
-    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
-    const post = vi.fn();
-    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
-    act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
-    post.mockClear();
-    rerender(<PreviewFrame code="A.b" css=".b{}" stickyOffset={0} />);
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateCss', css: '.b{}' }), '*');
-  });
-
-  it('on ready posts BOTH a render AND an updateCss carrying the current css', () => {
-    const { container } = render(<PreviewFrame code="A.b" css=".a{}" stickyOffset={0} />);
-    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
-    const post = vi.fn();
-    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
-    act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'render', code: 'A.b' }), '*');
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateCss', css: '.a{}' }), '*');
-  });
-
-  it('css that changes BEFORE ready still reaches the iframe (latest css on ready)', () => {
-    const { container, rerender } = render(<PreviewFrame code="A.b" css=".a{}" stickyOffset={0} />);
-    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
-    const post = vi.fn();
-    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
-    rerender(<PreviewFrame code="A.b" css=".later{}" stickyOffset={0} />); // css changes while !ready
-    act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateCss', css: '.later{}' }), '*');
-  });
-
   it('getPng posts a getPng message and resolves on the matching png reply', async () => {
     const ref = createRef<PreviewHandle>();
-    const { container } = render(<PreviewFrame ref={ref} code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame ref={ref} code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     let sent: any = null;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: (m: any) => { sent = m; } }, configurable: true });
@@ -239,7 +206,7 @@ describe('PreviewFrame', () => {
     vi.useFakeTimers();
     try {
       const { container, rerender } = render(
-        <PreviewFrame code="A.b" css="" stickyOffset={0} autoPreview={false} />,
+        <PreviewFrame code="A.b" stickyOffset={0} autoPreview={false} />,
       );
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       const post = vi.fn();
@@ -247,7 +214,7 @@ describe('PreviewFrame', () => {
       act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
       post.mockClear(); // ignore the ready-triggered render
 
-      rerender(<PreviewFrame code="C.d" css="" stickyOffset={0} autoPreview={false} />); // edit
+      rerender(<PreviewFrame code="C.d" stickyOffset={0} autoPreview={false} />); // edit
       act(() => { vi.advanceTimersByTime(2000); }); // well past PREVIEW_DEBOUNCE (500ms)
 
       // Auto-preview is OFF → no render posted for the edit.
@@ -260,7 +227,7 @@ describe('PreviewFrame', () => {
   });
 
   it('switches HTML theme without revealing unsaved DSL when auto-preview is off', () => {
-    const base = { css: '', stickyOffset: 0, autoPreview: false };
+    const base = { stickyOffset: 0, autoPreview: false };
     const { container, rerender } = render(<PreviewFrame {...base} code="A.b" />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
@@ -278,7 +245,7 @@ describe('PreviewFrame', () => {
   });
 
   it('switches SVG theme without revealing unsaved DSL when auto-preview is off', () => {
-    const base = { css: '', stickyOffset: 0, autoPreview: false, svgMode: true };
+    const base = { stickyOffset: 0, autoPreview: false, svgMode: true };
     const { container, rerender } = render(<PreviewFrame {...base} code="A.b" theme="theme-default" />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
@@ -296,14 +263,14 @@ describe('PreviewFrame', () => {
   it('with autoPreview OFF, the imperative render() forces a re-render of the current code', () => {
     const ref = createRef<PreviewHandle>();
     const { container, rerender } = render(
-      <PreviewFrame ref={ref} code="A.b" css="" stickyOffset={0} autoPreview={false} />,
+      <PreviewFrame ref={ref} code="A.b" stickyOffset={0} autoPreview={false} />,
     );
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
     act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
 
-    rerender(<PreviewFrame ref={ref} code="C.d" css="" stickyOffset={0} autoPreview={false} />); // edit (no auto render)
+    rerender(<PreviewFrame ref={ref} code="C.d" stickyOffset={0} autoPreview={false} />); // edit (no auto render)
     post.mockClear();
 
     // Manual refresh → renders the LATEST code on demand.
@@ -314,14 +281,14 @@ describe('PreviewFrame', () => {
   it('with autoPreview ON (default), a code change re-renders after the debounce', () => {
     vi.useFakeTimers();
     try {
-      const { container, rerender } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+      const { container, rerender } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       const post = vi.fn();
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
       act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
       post.mockClear();
 
-      rerender(<PreviewFrame code="C.d" css="" stickyOffset={0} />); // edit
+      rerender(<PreviewFrame code="C.d" stickyOffset={0} />); // edit
       act(() => { vi.advanceTimersByTime(600); }); // past the 500ms debounce
 
       expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'render', code: 'C.d' }), '*');
@@ -332,7 +299,7 @@ describe('PreviewFrame', () => {
 
   it('render() is a no-op before the iframe reports ready', () => {
     const ref = createRef<PreviewHandle>();
-    const { container } = render(<PreviewFrame ref={ref} code="A.b" css="" stickyOffset={0} autoPreview={false} />);
+    const { container } = render(<PreviewFrame ref={ref} code="A.b" stickyOffset={0} autoPreview={false} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -343,7 +310,7 @@ describe('PreviewFrame', () => {
 
   it('routes error messages to onError', () => {
     const onError = vi.fn();
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} onError={onError} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} onError={onError} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
     act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'error', message: 'boom' } })); });
@@ -354,10 +321,10 @@ describe('PreviewFrame', () => {
   // DISCRIMINATING: default (non-embed, jsdom has empty location.search) must NOT
   // carry it; an explicit embed prop must.
   it('bakes embed chrome-suppression CSS into the srcdoc only when embed', () => {
-    const { container: plain } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container: plain } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     expect(plain.querySelector('iframe')!.getAttribute('srcdoc')).not.toContain('zenuml-embed-suppress');
 
-    const { container: embedded } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} embed />);
+    const { container: embedded } = render(<PreviewFrame code="A.b" stickyOffset={0} embed />);
     const srcdoc = embedded.querySelector('iframe')!.getAttribute('srcdoc')!;
     expect(srcdoc).toContain('id="zenuml-embed-suppress"');
     expect(srcdoc).toContain('.footer{display:none !important}');
@@ -373,7 +340,7 @@ describe('PreviewFrame', () => {
   // Removing the 'contentSize' case from the switch OR wiring it to only set height
   // makes this test fail.
   it('in embed mode: contentSize message sets both iframe width and height', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} embed />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} embed />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
     act(() => {
@@ -384,7 +351,7 @@ describe('PreviewFrame', () => {
   });
 
   it('desktop canvas uses the full natural diagram size so panning can reveal every edge', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
     act(() => {
@@ -400,7 +367,7 @@ describe('PreviewFrame', () => {
     { ctrlKey: true, cancelable: false },
     { metaKey: true, cancelable: true },
   ])('reserves modified wheel events on the host canvas for the browser: %j', (modifiers) => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const viewport = container.querySelector('[data-testid="preview-viewport"]')!;
     const canvasWheel = vi.fn((event: Event) => event.preventDefault());
     viewport.addEventListener('wheel', canvasWheel, true);
@@ -419,7 +386,7 @@ describe('PreviewFrame', () => {
   it('editor zoom: manual zoom scales the camera while keeping host scrollbars unscaled', () => {
     const onZoomChange = vi.fn();
     const { container } = render(
-      <PreviewFrame code="A.b" css="" stickyOffset={0} zoom={{ kind: 'manual', scale: 2 }} onZoomChange={onZoomChange} />,
+      <PreviewFrame code="A.b" stickyOffset={0} zoom={{ kind: 'manual', scale: 2 }} onZoomChange={onZoomChange} />,
     );
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
@@ -437,7 +404,7 @@ describe('PreviewFrame', () => {
   });
 
   it('mobile zoom sends the latest content scale on ready and resets it for the desktop camera', () => {
-    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const props = { code: 'A.b', stickyOffset: 0 };
     const { container, rerender } = render(<PreviewFrame {...props} svgMode zoom={{ kind: 'manual', scale: 2 }} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
@@ -469,7 +436,7 @@ describe('PreviewFrame', () => {
     try {
       const onZoomChange = vi.fn();
       const { container } = render(
-        <PreviewFrame code="A.b" css="" stickyOffset={0} svgMode={svgMode} zoom={{ kind: 'fit-width' }} onZoomChange={onZoomChange} />,
+        <PreviewFrame code="A.b" stickyOffset={0} svgMode={svgMode} zoom={{ kind: 'fit-width' }} onZoomChange={onZoomChange} />,
       );
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
@@ -491,7 +458,7 @@ describe('PreviewFrame', () => {
 
   it('wheel zoom keeps the cursor anchor fixed, reports the scale, and reset works at an unchanged 100% command', () => {
     const onZoomChange = vi.fn();
-    const props = { code: 'A.b', css: '', stickyOffset: 0, onZoomChange };
+    const props = { code: 'A.b', stickyOffset: 0, onZoomChange };
     const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
     const iframe = container.querySelector('iframe')!;
     act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
@@ -512,7 +479,7 @@ describe('PreviewFrame', () => {
   it('keeps the first wheel anchor until 300ms after the last wheel, then picks a new anchor', () => {
     vi.useFakeTimers();
     try {
-      const { container, getByTestId, unmount } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+      const { container, getByTestId, unmount } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
       const iframe = container.querySelector('iframe')!;
       act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
       const viewport = getByTestId('preview-viewport');
@@ -537,7 +504,7 @@ describe('PreviewFrame', () => {
 
   it('normalizes line wheel units, clamps extreme zoom, and ignores editor controls inside the iframe', () => {
     const onZoomChange = vi.fn();
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} onZoomChange={onZoomChange} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} onZoomChange={onZoomChange} />);
     const iframe = container.querySelector('iframe')!;
     const doc = iframe.contentDocument!;
     const input = doc.createElement('input');
@@ -553,7 +520,7 @@ describe('PreviewFrame', () => {
   });
 
   it('pauses pointer navigation without moving the canvas and resumes at the same scale', () => {
-    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const props = { code: 'A.b', stickyOffset: 0 };
     const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
     const iframe = container.querySelector('iframe')!;
     act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
@@ -576,7 +543,7 @@ describe('PreviewFrame', () => {
   });
 
   it.each([1, 4])('continues a mouse press forwarded as pen moves and ends on pointer %i release', (releaseId) => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe')!;
     const body = iframe.contentDocument!.body;
     act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
@@ -598,7 +565,7 @@ describe('PreviewFrame', () => {
     { fit: true, navigationEnabled: false },
     { fit: true, navigationEnabled: true },
   ])('temporarily pans with the middle button and restores the cursor: %j', (mode) => {
-    const { container, getByTestId } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} {...mode} />);
+    const { container, getByTestId } = render(<PreviewFrame code="A.b" stickyOffset={0} {...mode} />);
     const iframe = container.querySelector('iframe')!;
     const doc = iframe.contentDocument!;
     const viewport = getByTestId('preview-viewport');
@@ -635,7 +602,7 @@ describe('PreviewFrame', () => {
   });
 
   it('tracks a middle-button drag on the host document without pointer capture', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const frameDocument = iframe.contentDocument!;
     const target = frameDocument.createElement('span');
@@ -678,7 +645,7 @@ describe('PreviewFrame', () => {
   });
 
   it('keeps the middle-button hand cursor on a mouse-to-pen continuation until forwarded pointerup', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const body = iframe.contentDocument!.body;
     act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
@@ -694,7 +661,7 @@ describe('PreviewFrame', () => {
   });
 
   it('sets the captured target and iframe cursor immediately and restores their original styles', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const doc = iframe.contentDocument!;
     const target = doc.createElement('span');
@@ -718,7 +685,7 @@ describe('PreviewFrame', () => {
   });
 
   it.each(['cancel', 'unmount'] as const)('cleans up the middle-button hand cursor on %s', (end) => {
-    const { container, unmount } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container, unmount } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const doc = iframe.contentDocument!;
     const body = doc.body;
@@ -743,7 +710,7 @@ describe('PreviewFrame', () => {
   });
 
   it('uses stable screen deltas when captured iframe-local coordinates lag its camera transform', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const body = iframe.contentDocument!.body;
     act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
@@ -757,7 +724,7 @@ describe('PreviewFrame', () => {
   });
 
   it('keeps the temporary hand held through wheel zoom and rebases the next pan', () => {
-    const { container, getByTestId } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container, getByTestId } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const viewport = getByTestId('preview-viewport');
     act(() => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'contentSize', width: 800, height: 600 } })));
@@ -774,7 +741,7 @@ describe('PreviewFrame', () => {
   });
 
   it('does not start temporary middle-button navigation from an input', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} navigationEnabled={false} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} navigationEnabled={false} />);
     const iframe = container.querySelector('iframe')!;
     const doc = iframe.contentDocument!;
     const input = doc.createElement('input');
@@ -787,7 +754,7 @@ describe('PreviewFrame', () => {
   });
 
   it.each(['default', 'pointer', 'text'])('does not start panning from a %s cursor', (cursor) => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe')!;
     const target = iframe.contentDocument!.createElement('div');
     target.style.cursor = cursor;
@@ -801,14 +768,14 @@ describe('PreviewFrame', () => {
   });
 
   it.each([{ embed: true }, { fit: true, navigationEnabled: false }, { svgMode: true }])('leaves native wheel behavior alone when hand navigation is unavailable: %j', (mode) => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} {...mode} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} {...mode} />);
     const event = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
     act(() => container.querySelector('iframe')!.contentDocument!.body.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(false);
   });
 
   it('does not carry desktop gesture zoom into the mobile SVG preview', () => {
-    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const props = { code: 'A.b', stickyOffset: 0 };
     const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
     act(() => window.dispatchEvent(new MessageEvent('message', {
       source: container.querySelector('iframe')!.contentWindow,
@@ -824,7 +791,7 @@ describe('PreviewFrame', () => {
 
   it('editor zoom: present (fit) mode ignores the editor zoom', () => {
     const { container } = render(
-      <PreviewFrame code="A.b" css="" stickyOffset={0} fit zoom={{ kind: 'manual', scale: 2 }} />,
+      <PreviewFrame code="A.b" stickyOffset={0} fit zoom={{ kind: 'manual', scale: 2 }} />,
     );
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     expect(iframe.style.transform).toBe('');
@@ -832,7 +799,7 @@ describe('PreviewFrame', () => {
   });
 
   it('inherits hand navigation in Present and restores the editor camera on Exit', () => {
-    const props = { code: 'A.b', css: '', stickyOffset: 0 };
+    const props = { code: 'A.b', stickyOffset: 0 };
     const { container, getByTestId, rerender } = render(<PreviewFrame {...props} />);
     const iframe = container.querySelector('iframe')!;
     const viewport = getByTestId('preview-viewport');
@@ -864,7 +831,7 @@ describe('PreviewFrame', () => {
   // inert stub and the wrapper has no layout (clientWidth 0) → the guarded measure
   // falls back to scale(1). Proves the message is HONORED in non-embed fit mode.
   it('in fit mode: contentSize sizes the iframe to natural px + applies a centered transform (RO-absent fallback = scale 1)', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} fit />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} fit />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
     act(() => {
@@ -896,7 +863,7 @@ describe('PreviewFrame', () => {
     const prev = globalThis.ResizeObserver;
     globalThis.ResizeObserver = FakeRO as unknown as typeof ResizeObserver;
     try {
-      const { container, getByTestId } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} fit />);
+      const { container, getByTestId } = render(<PreviewFrame code="A.b" stickyOffset={0} fit />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
       act(() => {
@@ -919,7 +886,7 @@ describe('PreviewFrame', () => {
     // @ts-expect-error intentionally remove for the feature-detect path
     delete globalThis.ResizeObserver;
     try {
-      const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} fit />);
+      const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} fit />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
       act(() => {
@@ -934,7 +901,7 @@ describe('PreviewFrame', () => {
 
   // Embed must stay byte-identical even if `fit` is somehow also set: embed wins.
   it('embed sizing is unchanged when fit is also true (embed branch wins)', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} embed fit />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} embed fit />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() }, configurable: true });
     act(() => {
@@ -951,7 +918,7 @@ describe('PreviewFrame', () => {
   // reflow). svgMode tells the iframe to render the native vector SVG instead, which
   // fits-to-width and shows the full diagram. The host signals it via renderMode.
   it('sends renderMode "svg" in the render options when svgMode is set', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} svgMode />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} svgMode />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -963,7 +930,7 @@ describe('PreviewFrame', () => {
   });
 
   it('defaults renderMode to "html" when svgMode is not set', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -980,7 +947,7 @@ describe('PreviewFrame', () => {
   // paint. Each render carries a token; the iframe echoes it in `rendered`; an unacked
   // render is re-posted.
   it('render messages carry a token', () => {
-    const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+    const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -994,7 +961,7 @@ describe('PreviewFrame', () => {
   it('re-posts the render when no "rendered" ack arrives (dropped-message resilience)', () => {
     vi.useFakeTimers();
     try {
-      const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+      const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       const post = vi.fn();
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -1016,7 +983,7 @@ describe('PreviewFrame', () => {
   it('stops retrying once a matching "rendered" ack arrives', () => {
     vi.useFakeTimers();
     try {
-      const { container } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} />);
+      const { container } = render(<PreviewFrame code="A.b" stickyOffset={0} />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       const post = vi.fn();
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -1036,7 +1003,7 @@ describe('PreviewFrame', () => {
     vi.useFakeTimers();
     try {
       const ref = createRef<PreviewHandle>();
-      const { container } = render(<PreviewFrame ref={ref} code="A.b" css="" stickyOffset={0} />);
+      const { container } = render(<PreviewFrame ref={ref} code="A.b" stickyOffset={0} />);
       const iframe = container.querySelector('iframe') as HTMLIFrameElement;
       const post = vi.fn();
       Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -1050,8 +1017,8 @@ describe('PreviewFrame', () => {
     }
   });
 
-  it('keeps the iframe transparent and independent of document CSS and theme without remounting', () => {
-    const { container, rerender } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} theme="theme-dark" />);
+  it('keeps the iframe transparent and independent of theme without remounting', () => {
+    const { container, rerender } = render(<PreviewFrame code="A.b" stickyOffset={0} theme="theme-dark" />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
@@ -1060,35 +1027,35 @@ describe('PreviewFrame', () => {
     expect(iframe.style.backgroundColor).toBe('transparent');
     expect(iframe.style.colorScheme).toBe('normal');
     post.mockClear();
-    rerender(<PreviewFrame code="A.b" css="#diagram .bg-skin-canvas{background:#fff}" stickyOffset={0} theme="theme-default" />);
+    rerender(<PreviewFrame code="A.b" stickyOffset={0} theme="theme-default" />);
     expect(container.querySelector('iframe')).toBe(iframe);
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateCss', css: expect.stringContaining('#fff') }), '*');
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'render', options: expect.objectContaining({ theme: 'theme-default' }) }), '*');
     expect(post.mock.calls.filter(([message]) => message.type === 'surface' || message.type === 'updateBacking')).toHaveLength(0);
     expect(iframe.style.backgroundColor).toBe('transparent');
     expect(iframe.style.colorScheme).toBe('normal');
   });
 
   it('seeds dark theme and SoftDark frame roles before core loads', () => {
-    const { container, rerender } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} theme="theme-dark" />);
+    const { container, rerender } = render(<PreviewFrame code="A.b" stickyOffset={0} theme="theme-dark" />);
     const iframe = container.querySelector('iframe')!;
     const srcdoc = iframe.getAttribute('srcdoc')!;
     expect(srcdoc).toContain('data-zenuml-initial-theme="theme-dark"');
     expect(srcdoc).toContain('id="zenuml-host-backing">html,body{background:transparent}');
     expect(decodeURIComponent(srcdoc)).toContain('"frameBg":"#343F4B"');
     expect(decodeURIComponent(srcdoc)).not.toContain('"canvasBg"');
-    rerender(<PreviewFrame code="A.b" css="" stickyOffset={0} theme="theme-default" />);
+    rerender(<PreviewFrame code="A.b" stickyOffset={0} theme="theme-default" />);
     expect(container.querySelector('iframe')).toBe(iframe);
   });
 
   it('re-renders with svg mode when svgMode flips on after ready (e.g. rotate to a narrow viewport)', () => {
-    const { container, rerender } = render(<PreviewFrame code="A.b" css="" stickyOffset={0} svgMode={false} />);
+    const { container, rerender } = render(<PreviewFrame code="A.b" stickyOffset={0} svgMode={false} />);
     const iframe = container.querySelector('iframe') as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: post }, configurable: true });
     act(() => { window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { type: 'ready' } })); });
     post.mockClear();
     vi.useFakeTimers();
-    rerender(<PreviewFrame code="A.b" css="" stickyOffset={0} svgMode />);
+    rerender(<PreviewFrame code="A.b" stickyOffset={0} svgMode />);
     act(() => { vi.runAllTimers(); });
     vi.useRealTimers();
     expect(post).toHaveBeenCalledWith(

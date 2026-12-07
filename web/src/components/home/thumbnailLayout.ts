@@ -42,7 +42,7 @@ export function placeThumbnail(previewWidth: number, bounds: DiagramBounds, scal
 // frame chrome (title band, frame border, footer) so the card title is not repeated,
 // and keeps everything inside the diagram: participant borders, messages, fragment
 // (condition) regions and their headers (.bg-skin-fragment-header). Injected as a
-// separate <style> so the user-CSS rail (#zenumlstyle) keeps its own semantics.
+// separate <style> in the HTML renderer (template-theme thumbnails render SVG).
 export const THUMBNAIL_CHROME_CSS = [
   'html,body{margin:0;padding:0;overflow:hidden;background:#fff}',
   '.footer{display:none !important}',

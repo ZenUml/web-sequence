@@ -20,6 +20,7 @@
   var currentSvgResult = null;
   var currentSvgCode = null;
   var currentSvgOptions = null;
+  var currentSvgLayout = 'fit-width';
   var renderGeneration = 0;
   function post(msg) { parent.postMessage(msg, '*'); }
   // The initial appearance is part of srcdoc, so core's constructor never paints
@@ -53,6 +54,14 @@
   // scrollWidth is useless). HEIGHT: #diagram.scrollHeight. Buffers (+16/+24) keep the
   // right-edge chrome + foot lifeline dashes from clipping.
   function measureAndPostContentSize() {
+    var svgMount = document.getElementById('svg-mount');
+    if (currentRenderMode === 'svg' && currentSvgLayout === 'natural' && svgMount) {
+      // A natural-size SVG reports its own box; the hidden HTML mount must not count.
+      post({ type: 'contentSize', width: svgMount.offsetLeft + svgMount.offsetWidth + 16,
+        height: svgMount.offsetTop + svgMount.offsetHeight + 24,
+        viewport: { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight } });
+      return;
+    }
     var diagramEl = document.getElementById('diagram') || document.getElementById('mounting-point');
     var contentH = (diagramEl ? diagramEl.scrollHeight : document.documentElement.scrollHeight) + 24;
     var frameRootEl = document.querySelector('.bg-skin-canvas');
@@ -76,7 +85,7 @@
   function trackContentSettle() {
     if (__sizeRO) {
       __sizeRO.disconnect();
-      var el = document.querySelector('.bg-skin-canvas');
+      var el = currentRenderMode === 'svg' ? document.getElementById('svg-mount') : document.querySelector('.bg-skin-canvas');
       if (el) __sizeRO.observe(el);
       __sizeRO.observe(document.documentElement);
     } else {
@@ -93,7 +102,7 @@
   // The injected <svg> is sized fit-to-width (width:100% + height:auto on its viewBox) so
   // the full diagram width shows by default; tall diagrams scroll vertically, and vector
   // output stays crisp at any zoom.
-  function showSvgMount(svgString) {
+  function showSvgMount(svgString, layout) {
     var diagram = document.getElementById('diagram');
     var mount = document.getElementById('mounting-point');
     if (!diagram) return;
@@ -105,6 +114,13 @@
     }
     svgMount.innerHTML = svgString || '';
     var svgEl = svgMount.querySelector('svg');
+    if (svgEl && layout === 'natural') {
+      // Desktop: keep the intrinsic width/height; the host camera zooms and pans.
+      svgEl.style.display = 'block';
+      svgMount.style.display = 'inline-block';
+      if (mount) mount.style.display = 'none';
+      return;
+    }
     if (svgEl) {
       // Drop the intrinsic width/height attributes so the viewBox drives the aspect
       // ratio and the style fit-to-width takes effect.
@@ -153,12 +169,6 @@
     clone.style.removeProperty('height');
     clone.style.removeProperty('display');
     if (!clone.getAttribute('style')) clone.removeAttribute('style');
-    var customStyle = document.getElementById('zenumlstyle');
-    if (customStyle && customStyle.textContent) {
-      var embeddedStyle = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-      embeddedStyle.textContent = customStyle.textContent;
-      clone.insertBefore(embeddedStyle, clone.firstChild);
-    }
     return { svg: new XMLSerializer().serializeToString(clone), width: source.width, height: source.height };
   }
 
@@ -205,23 +215,10 @@
     post({ type: 'error', message: String((e && e.message) || e) });
   });
 
-  // User CSS must be able to override the core stylesheet at equal specificity.
-  // @zenuml/core appends its own <style> to <head> at runtime, after the srcdoc's
-  // #zenumlstyle rail, so move the rail back to the end of <head> whenever core may
-  // have injected styles (engine created, each render) and on every CSS update.
-  function keepUserCssLast() {
-    var rail = document.getElementById('zenumlstyle');
-    var head = document.head;
-    if (rail && head && typeof head.appendChild === 'function' && head.lastElementChild !== rail) {
-      head.appendChild(rail);
-    }
-  }
-
   window.addEventListener('load', function () {
     try {
       var initial = initialOptions();
       app = new window.zenuml.default('#mounting-point', false, initial);
-      keepUserCssLast();
       post({ type: 'ready' });
     } catch (e) {
       post({ type: 'error', message: String((e && e.message) || e) });
@@ -252,8 +249,11 @@
               await window.zenuml.ensureDiagramIconsLoaded(msg.code);
             }
             if (generation !== renderGeneration) return;
+            var layout = (msg.options && msg.options.svgLayout) || 'fit-width';
             var result = window.zenuml.renderToSvg(msg.code, { theme: theme, palette: msg.options && msg.options.palette });
-            showSvgMount(result && result.svg);
+            currentRenderMode = 'svg';
+            currentSvgLayout = layout;
+            showSvgMount(result && result.svg, layout);
             currentSvgResult = result || null;
             currentSvgCode = msg.code;
             currentSvgOptions = { theme: theme, palette: msg.options && msg.options.palette };
@@ -276,7 +276,6 @@
             });
           }
           if (generation !== renderGeneration) return;
-          keepUserCssLast();
           // Echo the token so the host can confirm THIS render landed (ack+retry for
           // WebKit's dropped-postMessage race). undefined when the host sent no token.
           post({ type: 'rendered', token: msg.token });
@@ -298,10 +297,6 @@
       var demo = document.getElementById('demo');
       if (demo) demo.style.zoom = String(Number.isFinite(msg.scale) && msg.scale > 0 ? msg.scale : 1);
       measureAndPostContentSize();
-    } else if (msg.type === 'updateCss') {
-      var styleEl = document.getElementById('zenumlstyle');
-      if (styleEl) styleEl.textContent = msg.css || '';
-      keepUserCssLast();
     } else if (msg.type === 'getPng') {
       (async function () {
         try {

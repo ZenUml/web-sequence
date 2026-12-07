@@ -5,7 +5,9 @@ export interface RenderOptions {
   // The participant editor is available only in the normal HTML editor preview.
   // Explicit false also resets core's stored flag when switching modes.
   enableParticipantStyleEditing: boolean;
-  theme: 'theme-default' | 'theme-dark' | 'theme-clean-dark' | 'theme-darcula';
+  theme: 'theme-default' | 'theme-dark' | 'theme-clean-dark' | 'theme-darcula'
+    // Bundled style templates. @zenuml/core draws these only in renderToSvg.
+    | 'theme-ws-blue' | 'theme-ws-black-white' | 'theme-ws-star-uml';
   /** Semantic document colors understood by core releases with the surface API. */
   palette?: Record<string, string>;
   stickyOffset: number; // from the host router search params — NOT window.location inside the iframe
@@ -13,6 +15,14 @@ export interface RenderOptions {
   // 'svg' = the native vector SVG (renderToSvg), used on mobile where the fixed-px HTML
   // layout overflows the narrow viewport; the SVG fits-to-width and shows the full diagram.
   renderMode?: 'html' | 'svg';
+  // SVG sizing. 'fit-width' (default, phone) scales the SVG to the frame width;
+  // 'natural' keeps its intrinsic size so the desktop camera can zoom and pan it.
+  svgLayout?: 'fit-width' | 'natural';
+}
+
+/** Themes that only @zenuml/core's SVG renderer draws. */
+export function themeNeedsSvg(theme: RenderOptions['theme'] | undefined): boolean {
+  return typeof theme === 'string' && theme.startsWith('theme-ws-');
 }
 
 // host → iframe
@@ -23,7 +33,6 @@ export type HostMessage =
   // tight timing (prod build), leaving the preview stale — the ack+retry makes delivery
   // reliable across engines. Optional so existing tests/callers still type-check.
   | { type: 'render'; code: string; options: RenderOptions; token?: number }
-  | { type: 'updateCss'; css: string; revision?: number }
   | { type: 'updateZoom'; scale: number }
   | { type: 'getPng'; id: number; backingColor?: string }
   | { type: 'getSvg'; id: number; backingColor?: string }

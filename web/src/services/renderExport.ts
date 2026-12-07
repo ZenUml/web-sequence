@@ -3,16 +3,16 @@ import type { PreviewExportSnapshot } from '../preview/PreviewFrame';
 import type { RenderOptions } from '../preview/previewProtocol';
 import { createPreviewRpc, PreviewRpcError } from '../preview/previewRpc';
 import { documentPaletteFor } from '../preview/documentPalette';
+import { themeNeedsSvg } from '../preview/previewProtocol';
 
 export type ExportThemeChoice = 'light' | 'match';
 export type ExportFormat = 'png' | 'svg';
 
+// A bundled template theme is the diagram's own look, so Light keeps it; only the
+// app's dark appearance is swapped for the light default.
 export function resolveExportTheme(snapshot: PreviewExportSnapshot, choice: ExportThemeChoice): RenderOptions['theme'] {
-  return choice === 'match' ? snapshot.theme : 'theme-default';
-}
-
-export function canExportSvg(snapshot: PreviewExportSnapshot, _choice: ExportThemeChoice): boolean {
-  return !snapshot.css.trim();
+  if (choice === 'match' || themeNeedsSvg(snapshot.theme)) return snapshot.theme;
+  return 'theme-default';
 }
 
 /** Render a snapshot in a separate iframe so export never repaints the live preview. */
@@ -23,9 +23,6 @@ export async function renderDiagramExport(
   signal?: AbortSignal,
   backingColor?: string,
 ): Promise<string> {
-  if (format === 'svg' && !canExportSvg(snapshot, choice)) {
-    throw new Error('SVG export does not support custom CSS. Use PNG to preserve custom CSS.');
-  }
   const iframe = document.createElement('iframe');
   const abort = new AbortController();
   const cancelExternal = () => abort.abort();
@@ -52,10 +49,10 @@ export async function renderDiagramExport(
       theme,
       palette,
       stickyOffset: 0,
-      renderMode: snapshot.renderMode,
+      renderMode: themeNeedsSvg(theme) ? 'svg' : snapshot.renderMode,
+      svgLayout: 'natural',
       enableParticipantStyleEditing: false,
     };
-    rpc.post({ type: 'updateCss', css: snapshot.css, revision: 1 });
     rpc.post({ type: 'render', code: snapshot.code, options: renderOptions, token });
     await rendered;
     const result = format === 'png'

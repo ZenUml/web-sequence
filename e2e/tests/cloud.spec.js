@@ -29,6 +29,7 @@ import {
   uidForEmail,
 } from './helpers/cloud';
 import { suppressOneTimeModals } from './helpers/onetime';
+import { LEGACY_STYLE_TEMPLATE_CSS } from '../../web/src/domain/templates';
 import {
   setDoc,
   getDoc,
@@ -655,133 +656,62 @@ test('SET-7 — signed-in settings persist to cloud (Firestore probe)', async ({
 });
 
 // ════════════════════════════════════════════════════════════════════════════
-// §1 CSS gate  (CSS-5)  — non-plain CSS mode gated behind Plus for free users
+// §1 Stored CSS  — custom CSS was removed; stored CSS is user data and must survive
 // ════════════════════════════════════════════════════════════════════════════
 
-test('CSS-5 — non-plain CSS mode gated behind Plus for free users', async ({ page }) => {
-  await gotoFresh(page);
-  await signInViaEmulator(page, { email: 'css5@test.local' });
-  // Expand the CSS pane to reach the pre-processor mode Select (a Radix Select, NOT
-  // a native <select> — drive it by clicking the trigger then the option, the same
-  // pattern css-editor.spec.js CSS-2 uses).
-  await page.locator('[data-testid="css-panel-strip"]').click();
-  const modeSelect = page.locator('[data-testid="css-mode-select"]');
-  await expect(modeSelect).toBeVisible({ timeout: 15_000 });
-  await modeSelect.click();
-  await page.getByRole('option', { name: 'SCSS', exact: true }).click();
-  // Free signed-in user → cssGated() opens the pricing modal. (The subscription read
-  // resolves to free since no user_subscriptions doc was seeded; the gate's race guard
-  // only skips while loading, so a brief poll covers the resolve.)
-  await expect(page.locator('[data-testid="pricing-modal"]')).toBeVisible({ timeout: 15_000 });
-});
+const LESS = '@c: rgb(200, 0, 0);\n.zenuml { .participant { color: @c; } }';
 
-// ════════════════════════════════════════════════════════════════════════════
-// §1b Custom CSS — authorized (Plus) user and free-user buffer gate
-// ════════════════════════════════════════════════════════════════════════════
-
-/** Seed an active Plus subscription for `email` and sign in as that user. */
-async function signInPlus(page, email) {
+async function openOwnedItem(page, email, id, fields) {
   const uid = uidForEmail(email);
-  await setDoc(`users/${uid}`, { items: {} });
-  await setDoc(`user_subscriptions/user-${uid}`, {
-    status: 'active',
-    passthrough: JSON.stringify({ userId: uid, planType: 'plus-monthly' }),
-  });
+  await setDoc(`users/${uid}`, { items: { [id]: true } });
+  await seedItem(uid, id, { title: 'Styled', fields });
   await gotoFresh(page);
   await signInViaEmulator(page, { email });
-  // The CSS gate does not gate while the subscription is loading; wait until the
-  // plan resolves (profile menu shows My Plan) so the test exercises the Plus path.
-  await page.locator('[data-testid="profile-trigger"]').click();
-  await expect(page.locator('[data-testid="profile-plan"]')).toBeVisible({ timeout: 15_000 });
-  await page.keyboard.press('Escape');
+  await gotoHome(page);
+  await page.locator(`[data-testid="home-card-${id}"]`).click();
+  await expect(page.locator('[data-testid="header-title"]')).toHaveValue('Styled', { timeout: 15_000 });
   return uid;
 }
 
-const cssEditor = (page) => page.locator('[data-testid="css-editor"] .cm-content');
-const zenumlStyle = (page) =>
-  page.frameLocator('[data-testid="preview-iframe"]').locator('#zenumlstyle').textContent();
-const participantColor = (page) =>
-  page
-    .frameLocator('[data-testid="preview-iframe"]')
-    .locator('.participant')
-    .first()
-    .evaluate((el) => getComputedStyle(el).color);
+test('CSS-KEEP-1 — saving an item with author CSS keeps css, cssMode and cssSettings in Firestore', async ({ page }) => {
+  const id = 'csskeep1-item';
+  await openOwnedItem(page, 'csskeep1@test.local', id, {
+    js: 'Alice->Bob: hi', css: LESS, cssMode: 'less', cssSettings: { acssConfig: '{"x":1}' },
+  });
+  const frame = page.frameLocator('[data-testid="preview-iframe"]');
+  await expect(frame.locator('.participant').first()).toBeVisible({ timeout: 15_000 });
+  // Ignored by the preview: no user stylesheet, default participant colour.
+  await expect(frame.locator('#zenumlstyle')).toHaveCount(0);
+  expect(await frame.locator('.participant').first().evaluate((el) => getComputedStyle(el).color)).not.toBe('rgb(200, 0, 0)');
+  await expect(page.locator('[data-testid="css-panel-strip"]')).toHaveCount(0);
 
-test('CSS-P1 — Plus user: CSS reaches the preview, survives collapse, saves and reloads', async ({ page }) => {
-  const uid = await signInPlus(page, 'cssp1@test.local');
-  await typeDsl(page, 'Alice->Bob: hi');
-  await page.locator('[data-testid="css-panel-strip"]').click();
-  await cssEditor(page).click();
-  const rule = '.zenuml .participant { color: rgb(200, 0, 0); }';
-  await page.keyboard.insertText(rule);
-
-  // No gate for Plus: no sign-in or pricing dialog, buffer holds the rule.
-  await expect(page.locator('[data-testid="pricing-modal"]')).toHaveCount(0);
-  await expect(cssEditor(page)).toHaveText(rule);
-  // Reaches the HTML preview: in the style rail AND applied to rendered participants.
-  await expect.poll(() => zenumlStyle(page)).toContain(rule);
-  await expect.poll(() => participantColor(page)).toBe('rgb(200, 0, 0)');
-
-  // Collapse then reopen keeps the content (the editor remounts from the store).
-  await page.locator('[data-testid="css-panel-collapse"]').click();
-  await expect(page.locator('[data-testid="css-panel-strip"]')).toBeVisible();
-  await expect.poll(() => participantColor(page)).toBe('rgb(200, 0, 0)');
-  await page.locator('[data-testid="css-panel-strip"]').click();
-  await expect(cssEditor(page)).toHaveText(rule);
-
-  // Save → the cloud item carries the CSS; reload → buffer + preview restored.
+  await editorLocator(page).click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText('\nBob->Alice: back');
   await saveViaShortcut(page);
   await expect(page.locator('[data-testid="header-savestate"]')).toHaveAttribute('data-state', 'saved', { timeout: 15_000 });
-  await expect
-    .poll(async () => (await queryItemsByOwner(uid)).map((i) => i.css))
-    .toContain(rule);
-  await page.reload();
-  await expect(page.locator('[data-testid="profile-trigger"]')).toBeVisible({ timeout: 15_000 });
-  // Non-empty CSS → the panel opens expanded by default.
-  await expect(page.locator('[data-testid="css-panel-expanded"]')).toBeVisible({ timeout: 15_000 });
-  await expect(cssEditor(page)).toHaveText(rule);
-  await expect.poll(() => participantColor(page)).toBe('rgb(200, 0, 0)');
+  await expect.poll(async () => (await getDoc(`items/${id}`)).js).toContain('Bob->Alice: back');
+  const doc = await getDoc(`items/${id}`);
+  expect(doc.css).toBe(LESS);
+  expect(doc.cssMode).toBe('less');
+  expect(doc.cssSettings).toEqual({ acssConfig: '{"x":1}' });
+  for (const p of doc.pages ?? []) expect(p.css).toBe(LESS);
 });
 
-test('CSS-P2 — Plus user: SCSS compiles into the preview; a syntax error is shown, then clears', async ({ page }) => {
-  await signInPlus(page, 'cssp2@test.local');
-  await typeDsl(page, 'Alice->Bob: hi');
-  await page.locator('[data-testid="css-panel-strip"]').click();
-  await page.locator('[data-testid="css-mode-select"]').click();
-  await page.getByRole('option', { name: 'SCSS', exact: true }).click();
-  await expect(page.locator('[data-testid="pricing-modal"]')).toHaveCount(0);
-  await expect(page.locator('[data-testid="css-mode-select"]')).toContainText('SCSS');
+test('CSS-KEEP-2 — an item with the Blue template CSS draws theme-ws-blue and keeps its CSS on save', async ({ page }) => {
+  const css = LEGACY_STYLE_TEMPLATE_CSS.blue;
+  const id = 'csskeep2-item';
+  await openOwnedItem(page, 'csskeep2@test.local', id, { js: 'Alice->Bob: hi', css, cssMode: 'less' });
+  const box = page.frameLocator('[data-testid="preview-iframe"]').locator('#svg-mount > svg rect.participant-box').first();
+  await expect.poll(() => box.evaluate((r) => getComputedStyle(r).fill), { timeout: 15_000 }).toBe('rgba(146, 192, 240, 0.3)');
 
-  await cssEditor(page).click();
-  await page.keyboard.insertText('$c: rgb(0, 0, 200);\n.zenuml { .participant { color: $c; } }');
-  // Compiled (nested selector flattened, variable resolved) and applied.
-  await expect.poll(() => zenumlStyle(page)).toContain('.zenuml .participant');
-  await expect.poll(() => participantColor(page)).toBe('rgb(0, 0, 200)');
-
-  // Break the SCSS: a lint error marker appears in the CSS editor with a message.
-  await page.keyboard.insertText('\n.broken { color: ');
-  const marker = page.locator('[data-testid="css-editor"] .cm-lint-marker-error').first();
-  await expect(marker).toBeVisible({ timeout: 15_000 });
-  await marker.hover();
-  await expect(page.locator('.cm-tooltip-lint').first()).not.toHaveText('');
-  // Fix it: the marker clears and the preview applies the compiled CSS again.
-  await page.keyboard.insertText('red; }');
-  await expect(page.locator('[data-testid="css-editor"] .cm-lint-marker-error')).toHaveCount(0, { timeout: 15_000 });
-  await expect.poll(() => zenumlStyle(page)).toContain('.broken');
-  await expect.poll(() => participantColor(page)).toBe('rgb(0, 0, 200)');
-});
-
-test('CSS-P3 — free signed-in user: typing CSS opens pricing and leaves the buffer empty', async ({ page }) => {
-  await gotoFresh(page);
-  await signInViaEmulator(page, { email: 'cssp3@test.local' });
-  // Wait for the plan to resolve to free (profile-upgrade row) so the gate is active.
-  await page.locator('[data-testid="profile-trigger"]').click();
-  await expect(page.locator('[data-testid="profile-upgrade"]')).toBeVisible({ timeout: 15_000 });
-  await page.keyboard.press('Escape');
-  await page.locator('[data-testid="css-panel-strip"]').click();
-  await cssEditor(page).click();
-  await page.keyboard.type('.x{}');
-  await expect(page.locator('[data-testid="pricing-modal"]')).toBeVisible({ timeout: 15_000 });
-  await expect(cssEditor(page)).toHaveText('');
-  await expect.poll(() => zenumlStyle(page)).toBe('');
+  await editorLocator(page).click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText('\nBob->Alice: back');
+  await saveViaShortcut(page);
+  await expect.poll(async () => (await getDoc(`items/${id}`)).js, { timeout: 15_000 }).toContain('Bob->Alice: back');
+  const doc = await getDoc(`items/${id}`);
+  expect(doc.css).toBe(css);
+  expect(doc.cssMode).toBe('less');
+  expect(doc.theme).toBeUndefined();
 });

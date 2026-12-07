@@ -8,11 +8,12 @@
 //   MOD-4 Help links have correct hrefs + target=_blank + rel=noopener
 //   MOD-5 cheat-sheet lists the documented example rows
 //   MOD-6 shortcuts modal lists the Global + Editor groups
-//   MOD-7 login modal opens from header "Sign in" AND from a gated action
+//   MOD-7 login modal opens from header "Sign in" (the gated custom-CSS action
+//         that also opened it was removed with custom CSS)
 //
 // Selectors are taken from the components verbatim (AppMenu.tsx / HelpModal.tsx /
 // CheatSheetModal.tsx / KeyboardShortcutsModal.tsx /
-// AppHeader.tsx / CssPanel.tsx / AppRoot.tsx) — none invented.
+// AppHeader.tsx / AppRoot.tsx) — none invented.
 //
 // MOD-1 deliberately does NOT call suppressOneTimeModals: it needs an empty storage
 // slate to verify the first-visit baseline. Other tests suppress the upgrade pledge
@@ -234,41 +235,3 @@ test('MOD-7: login modal opens from the header "Sign in" affordance', async ({
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
-// MOD-7b: login modal opens from a GATED action. Custom (non-plain) CSS is
-// Plus-only; for a signed-out user, switching the CSS mode to SCSS routes through
-// cssGated() which opens the sign-in modal (AppRoot.handleSetCssMode → cssGated →
-// setLoginModalOpen(true)).
-// ──────────────────────────────────────────────────────────────────────────────
-test('MOD-7: a gated custom-CSS action opens the login modal (signed-out)', async ({
-  page,
-}) => {
-  test.skip(
-    !!process.env.PW_BASE_URL,
-    'needs a signed-out slate (the CSS gate only opens login when logged out); flaky on the deployed staging gate',
-  );
-  await gotoEditorSuppressed(page);
-
-  // The CSS panel is collapsed by default (empty CSS) — expand it to reach the
-  // pre-processor mode Select (CssPanel: css-panel-strip → css-panel-expanded).
-  await page.locator('[data-testid="css-panel-strip"]').click();
-  const modeSelect = page.locator('[data-testid="css-mode-select"]');
-  await expect(modeSelect).toBeVisible();
-
-  // No login modal yet.
-  await expect(page.locator('[data-testid="login-google"]')).toHaveCount(0);
-
-  // Pick SCSS (a non-plain mode) → cssGated() opens sign-in for the anonymous user.
-  await modeSelect.click();
-  await page.getByRole('option', { name: 'SCSS', exact: true }).click();
-
-  // The login modal opened — its provider buttons (only present when open) appear.
-  await expect(page.locator('[data-testid="login-google"]')).toBeVisible();
-  await expect(
-    page.getByRole('dialog').getByText('Sign in to ZenUML'),
-  ).toBeVisible();
-
-  // Gate held: because the mode change was withheld (cssGated returned true), the
-  // mode select did NOT switch to SCSS — it still reads the plain CSS mode.
-  await expect(modeSelect).toContainText('CSS');
-  await expect(modeSelect).not.toContainText('SCSS');
-});

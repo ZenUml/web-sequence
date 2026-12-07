@@ -4,7 +4,8 @@
 //   12px before Fork (x976). It opens a blank diagram, guarded against data loss.
 // - Present is a secondary outline button like Fork / Share / Sign in.
 // - The logo is a plain mark: no app dropdown, no arrow.
-// - Help sits in the code-column footer between Custom CSS and Report a bug.
+// - Help sits in the code-column footer, before Report a bug. (The Custom CSS
+//   panel that shared this row was removed.)
 // - Signed out, Pricing is a small link inside the sign-in dialog. (The signed-in
 //   account-menu Pricing is covered by the root cloud project, which can sign in.)
 
@@ -102,14 +103,17 @@ for (const appearance of ['light', 'dark'] as const) {
     expect((await page.getByTestId('header-toggle-editor').boundingBox())!.x).toBe(92);
   });
 
-  test(`${appearance}: footer Help sits between Custom CSS and Report a bug and opens Help`, async ({ page }) => {
+  test(`${appearance}: footer Help sits before Report a bug and opens Help`, async ({ page }) => {
     await setAppearance(page, appearance);
-    const footer = page.locator('.editor-css-panel-strip');
-    const toggle = (await footer.getByTestId('css-panel-strip').boundingBox())!;
+    const footer = page.getByTestId('editor-source-footer');
+    await expect(page.getByTestId('css-panel-strip')).toHaveCount(0);
+    const row = (await footer.boundingBox())!;
     const help = (await footer.getByTestId('footer-help').boundingBox())!;
     const bug = (await footer.getByTestId('report-bug-fab').boundingBox())!;
-    expect(help.x).toBeGreaterThanOrEqual(toggle.x + toggle.width);
+    expect(row.height).toBe(44);
+    expect(help.x).toBeGreaterThanOrEqual(row.x);
     expect(help.x + help.width).toBeLessThanOrEqual(bug.x);
+    expect(bug.x + bug.width).toBeLessThanOrEqual(row.x + row.width);
     expect(help.y).toBe(bug.y);
     const color = await footer.getByTestId('footer-help').evaluate((el) => getComputedStyle(el).color);
     const bugColor = await footer.getByTestId('report-bug-fab').evaluate((el) => getComputedStyle(el).color);
@@ -122,30 +126,6 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(dialog).toHaveCount(0);
   });
 }
-
-test('expanded Custom CSS: toggle, controls, Help and Report a bug stay on one 44px row', async ({ page }) => {
-  await page.getByTestId('css-panel-strip').click();
-  const header = page.locator('.editor-css-panel-header');
-  await expect(header).toBeVisible();
-  const g = await header.evaluate((el) => {
-    const r = (s: string) => el.querySelector(s)!.getBoundingClientRect();
-    return {
-      height: el.getBoundingClientRect().height,
-      right: el.getBoundingClientRect().right,
-      toggle: r('[data-testid="css-panel-collapse"]'),
-      controls: r('.editor-css-panel-controls'),
-      help: r('[data-testid="footer-help"]'),
-      bug: r('.editor-report-bug'),
-    };
-  });
-  expect(g.height).toBe(44);
-  expect(new Set([g.toggle.top, g.controls.top, g.help.top, g.bug.top]).size).toBe(1);
-  expect(g.controls.left).toBeGreaterThanOrEqual(g.toggle.right);
-  expect(g.help.left).toBeGreaterThanOrEqual(g.controls.right);
-  expect(g.bug.left).toBeGreaterThanOrEqual(g.help.right);
-  expect(g.bug.right).toBeLessThanOrEqual(g.right);
-  await expect(page.getByTestId('report-bug-fab')).toHaveAccessibleName('Report a bug');
-});
 
 test('New on a saved diagram opens a blank one; the previous diagram is kept', async ({ page }) => {
   await clearEditor(page);
@@ -284,13 +264,13 @@ test('narrow 900px: header fits on one row; New stays a named primary icon butto
   expect(b).toMatchObject({ width: 36, height: 36 });
   const fork = (await page.getByTestId('header-fork').boundingBox())!;
   expect(fork.x - (b.x + b.width)).toBe(12);
-  // Footer: toggle, Help and Report a bug neither clip nor overlap.
-  const f = await page.locator('.editor-css-panel-strip').evaluate((el) => {
+  // Footer: Help and Report a bug neither clip nor overlap.
+  const f = await page.getByTestId('editor-source-footer').evaluate((el) => {
     const r = (s: string) => el.querySelector(s)!.getBoundingClientRect();
     const strip = el.getBoundingClientRect();
-    return { strip: strip.right, toggle: r('[data-testid="css-panel-strip"]').right, helpL: r('[data-testid="footer-help"]').left, helpR: r('[data-testid="footer-help"]').right, bugL: r('.editor-report-bug').left, bugR: r('.editor-report-bug').right };
+    return { stripL: strip.left, strip: strip.right, helpL: r('[data-testid="footer-help"]').left, helpR: r('[data-testid="footer-help"]').right, bugL: r('.editor-report-bug').left, bugR: r('.editor-report-bug').right };
   });
-  expect(f.helpL).toBeGreaterThanOrEqual(f.toggle);
+  expect(f.helpL).toBeGreaterThanOrEqual(f.stripL);
   expect(f.bugL).toBeGreaterThanOrEqual(f.helpR);
   expect(f.bugR).toBeLessThanOrEqual(f.strip);
   await page.getByTestId('footer-help').click();

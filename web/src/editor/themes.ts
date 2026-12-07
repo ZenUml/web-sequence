@@ -47,7 +47,6 @@ const inkSyntax = createTheme({
     { tag: [t.bool, t.null], color: 'var(--code-keyword)' },
     // Call-like names. The ZenUML DSL LRLanguage maps
     // `MethodName/Identifier → t.function(t.variableName)` (zenumlLanguage.ts).
-    // These styles also apply in the CSS editor (@codemirror/lang-css).
     { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'var(--code-function)' },
     { tag: t.variableName, color: 'var(--code-fg)' },
     { tag: t.propertyName, color: 'var(--code-fg)' },

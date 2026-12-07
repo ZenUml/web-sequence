@@ -22,7 +22,6 @@ const EXPECTED: Array<[string, string]> = [
   ['Indent right/left', 'Ctrl/Cmd+] / Ctrl/Cmd+['],
   ['Re-indent', 'Shift+Tab'],
   ['Autocomplete', 'Ctrl/Cmd+Space'],
-  ['Prettier format', 'Ctrl+Shift+F'],
 ];
 
 describe('KeyboardShortcutsModal', () => {
@@ -51,14 +50,9 @@ describe('KeyboardShortcutsModal', () => {
     }
   });
 
-  it('shows the Emmet binding with its CSS-editor qualifier', () => {
+  it('lists no CSS-editor bindings (custom CSS was removed)', () => {
     render(<KeyboardShortcutsModal open onOpenChange={() => {}} />);
-    const root = screen.getByTestId('shortcuts-modal');
-    const rows = Array.from(root.querySelectorAll('tr'));
-    const emmet = rows.find((r) =>
-      r.querySelector('td')?.textContent?.startsWith('Emmet'),
-    );
-    expect(emmet, 'missing Emmet row').toBeTruthy();
-    expect(emmet!.querySelectorAll('td')[1]?.textContent).toBe('Tab');
+    const text = screen.getByTestId('shortcuts-modal').textContent ?? '';
+    expect(text).not.toMatch(/Emmet|Prettier/);
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Button, Dialog, DialogContent, Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../../ui';
 import type { PreviewExportSnapshot } from '../../preview/PreviewFrame';
-import { canExportSvg, renderDiagramExport, resolveExportTheme, type ExportFormat, type ExportThemeChoice } from '../../services/renderExport';
+import { renderDiagramExport, resolveExportTheme, type ExportFormat, type ExportThemeChoice } from '../../services/renderExport';
 import { diagramFilename, pngDataUrlToBlob, svgOutputToBlob } from '../../services/diagramOutput';
 import { downloadBlob } from '../../services/download';
 import { useSettingsStore } from '../../state/settingsStore';
@@ -33,7 +33,7 @@ export function ExportDialog({ open, onOpenChange, snapshot, title, initialForma
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const svgAllowed = !!snapshot && canExportSvg(snapshot, choice);
+  const svgAllowed = !!snapshot;
 
   useEffect(() => {
     if (open) setFormat(initialFormat === 'svg' && !svgAllowed ? 'png' : initialFormat);
@@ -59,7 +59,6 @@ export function ExportDialog({ open, onOpenChange, snapshot, title, initialForma
   function chooseTheme(value: ExportThemeChoice) {
     setChoice(value);
     try { localStorage.setItem(THEME_KEY, value); } catch { /* private storage can be unavailable */ }
-    if (value === 'match' && snapshot && !canExportSvg(snapshot, value)) setFormat('png');
   }
 
   async function download() {
@@ -132,7 +131,6 @@ export function ExportDialog({ open, onOpenChange, snapshot, title, initialForma
               {snapshot && choice === 'match' && resolveExportTheme(snapshot, choice) === 'theme-default' && (
                 <p>The current diagram uses Light, so both theme choices look the same.</p>
               )}
-              {!svgAllowed && snapshot?.css.trim() && <p>Use PNG to preserve custom CSS. SVG uses a different diagram structure.</p>}
               {!snapshot && <p role="status">The diagram is still rendering. Close this window and try again.</p>}
             </div>
             {error && <p role="alert" className="dl-error">{error}</p>}

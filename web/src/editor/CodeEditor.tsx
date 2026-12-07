@@ -1,17 +1,16 @@
-import CodeMirror, { ExternalChange, type ReactCodeMirrorRef } from '@uiw/react-codemirror';
+import CodeMirror, { type ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view';
 import { defaultKeymap } from '@codemirror/commands';
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import { Compartment, Prec, type Extension } from '@codemirror/state';
 import { linter, lintGutter, forceLinting, type Diagnostic } from '@codemirror/lint';
 import { autocompletion, completionKeymap } from '@codemirror/autocomplete';
 import { indentUnit } from '@codemirror/language';
-import { abbreviationTracker } from '@emmetio/codemirror6-plugin';
 import { vim } from '@replit/codemirror-vim';
 import { forwardRef, useCallback, useEffect, useMemo, useRef } from 'react';
 import { DEFAULT_THEME, resolveTheme } from './themes';
 import { languageExtension, type EditorLanguage } from './modes';
 import { gutterStyleExtension, type GutterStyle } from './gutterStyle';
-import { editorKeymap, formatCss } from './keymap';
+import { editorKeymap } from './keymap';
 import { resolveZone, zenumlCompletions, zenumlCompletionKeymap } from './zenumlAutocomplete';
 import type { SlashZone } from './slashCommands';
 import { createZenumlLspClient, type ZenumlLspClient, type LspDiagnostic } from './lsp/lspClient';
@@ -24,7 +23,7 @@ import {
 
 export interface CodeEditorProps {
   value: string;
-  language: EditorLanguage;       // 'dsl' | 'css' (+ mode variants resolved in modes.ts)
+  language: EditorLanguage;       // 'dsl' (the ZenUML DSL is the only editor language)
   onChange: (value: string) => void;
   readOnly?: boolean;
   testId?: string;
@@ -43,9 +42,6 @@ export interface CodeEditorProps {
   // DSL only: fires when the cursor's parse zone (head vs block) changes. Feeds the
   // context-sensitive Hint Bar. Ignored for CSS.
   onZoneChange?: (zone: SlashZone) => void;
-  // Called before a user edit lands in the buffer; return false to drop it (e.g. the
-  // Custom CSS sign-in / Plus gate). Value syncs from the parent are never guarded.
-  editGuard?: () => boolean;
   // Fold-gutter look (Figma F55). 'text' keeps today's text-glyph markers;
   // 'chevron' is the SVG chevron in its own column. See ./gutterStyle.ts.
   gutterStyle?: GutterStyle;      // default 'chevron' (F55, shipped 2026-11-26)
@@ -243,7 +239,6 @@ export const CodeEditor = forwardRef<ReactCodeMirrorRef, CodeEditorProps>(functi
     indentSize = 2,
     diagnostics = NO_DIAGNOSTICS,
     onZoneChange,
-    editGuard,
     gutterStyle = 'chevron',
   },
   ref,
@@ -255,7 +250,7 @@ export const CodeEditor = forwardRef<ReactCodeMirrorRef, CodeEditorProps>(functi
   const lintCompartment = useRef(new Compartment());
   const gutterCompartment = useRef(new Compartment());
   const viewRef = useRef<EditorView | null>(null);
-  // Keep latest onChange without rebuilding extensions (used by the CSS format command).
+  // Keep latest onChange without rebuilding extensions.
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   // Stable handler for <CodeMirror onChange>. @uiw lists `onChange` in its
@@ -266,10 +261,6 @@ export const CodeEditor = forwardRef<ReactCodeMirrorRef, CodeEditorProps>(functi
   const stableOnChange = useCallback((next: string) => onChangeRef.current(next), []);
   // Keep latest onZoneChange without rebuilding extensions — the updateListener
   // reads through this ref, so the `extensions` memo can stay keyed on `language`.
-  // Latest editGuard, read by the transaction filter below so the memoized
-  // extensions stay stable.
-  const editGuardRef = useRef(editGuard);
-  editGuardRef.current = editGuard;
   const onZoneChangeRef = useRef(onZoneChange);
   onZoneChangeRef.current = onZoneChange;
   // Last zone emitted, so the listener only fires onZoneChange on an actual change.
@@ -338,41 +329,10 @@ export const CodeEditor = forwardRef<ReactCodeMirrorRef, CodeEditorProps>(functi
       languageExtensions.push(lspDiagnosticsLinter(() => lspDiagnosticsRef.current));
     }
 
-    // Emmet + Prettier are CSS-ONLY. The ZenUML DSL editor must never receive them
-    // (DSL is not JS/CSS — Emmet expansion and Prettier formatting would corrupt it).
-    if (language === 'css') {
-      languageExtensions.push(abbreviationTracker());
-      bindings.push({
-        key: 'Mod-Shift-f',
-        run: (view) => {
-          // A read-only (ACSS) editor must not be formatted/mutated.
-          if (view.state.readOnly) return false;
-          const current = view.state.doc.toString();
-          formatCss(current).then((formatted) => {
-            if (formatted === current) return;
-            // The dispatched doc change fires @uiw's updateListener → onChange,
-            // so we must NOT call onChange again here (would double-fire).
-            view.dispatch({
-              changes: { from: 0, to: view.state.doc.length, insert: formatted },
-            });
-          });
-          return true;
-        },
-      });
-    }
-
     return [
       EditorView.lineWrapping,
       compactGutterTheme,
       selectionOverActiveLine,
-      // Drop a guarded user edit before it changes the doc. Gating in onChange was
-      // too late: the keystroke was already in the buffer while the store and
-      // preview stayed unchanged, so the editor showed text that was never saved.
-      EditorState.transactionFilter.of((tr) => {
-        const guard = editGuardRef.current;
-        if (!guard || !tr.docChanged || tr.annotation(ExternalChange)) return tr;
-        return guard() ? tr : [];
-      }),
       lintGutter(),
       gutterCompartment.current.of(gutterStyleExtension(gutterStyle)),
       lintCompartment.current.of(diagnosticsLinter(diagnostics)),

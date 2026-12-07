@@ -31,8 +31,6 @@ const EDITOR: Shortcut[] = [
   { action: 'Indent right/left', keys: 'Ctrl/Cmd+] / Ctrl/Cmd+[' },
   { action: 'Re-indent', keys: 'Shift+Tab' },
   { action: 'Autocomplete', keys: 'Ctrl/Cmd+Space' },
-  { action: 'Emmet expand (CSS editor)', keys: 'Tab' },
-  { action: 'Prettier format', keys: 'Ctrl+Shift+F' },
 ];
 
 function Section({ title, items }: { title: string; items: Shortcut[] }) {

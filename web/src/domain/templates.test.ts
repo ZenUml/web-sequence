@@ -33,13 +33,13 @@ describe('TEMPLATES', () => {
 
   it('the two "Advanced"-titled templates are distinguished by id (black-white vs blue)', () => {
     // Faithful to legacy: black-white.json and blue.json both carry title
-    // "Advanced"; their css differs (black vs blue palette).
+    // "Advanced"; their theme differs (black vs blue palette).
     const bw = TEMPLATES.find((t) => t.id === 'black-white')!;
     const blue = TEMPLATES.find((t) => t.id === 'blue')!;
     expect(bw.item.title).toBe('Advanced');
     expect(blue.item.title).toBe('Advanced');
-    expect(bw.item.css).toContain('@messageLineColor: #000;');
-    expect(blue.item.css).toContain('@messageLineColor: #032C72;');
+    expect(bw.item.theme).toBe('theme-ws-black-white');
+    expect(blue.item.theme).toBe('theme-ws-blue');
   });
 });
 

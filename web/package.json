@@ -51,18 +51,14 @@
     "@uiw/codemirror-themes": "^4.25.10",
     "@uiw/react-codemirror": "^4.25.10",
     "@zenuml/core": "4.17.0",
-    "atomizer": "^3.30.0",
     "clsx": "^2.1.1",
     "coffeescript": "^2.7.0",
     "file-saver": "^2.0.5",
     "firebase": "^10.14.1",
-    "less": "^4.6.4",
     "prettier": "^3.8.3",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
-    "sass": "^1.100.0",
     "split.js": "^1.6.5",
-    "stylus": "^0.64.0",
     "zustand": "^5.0.14"
   },
   "devDependencies": {

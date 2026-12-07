@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item } from '../../domain/types';
 import { getCompleteHtml } from '../../preview/previewHtml';
 import { isFrameMessage, type RenderOptions } from '../../preview/previewProtocol';
-import { computeCss } from '../../preview/transpilers';
+import { documentThemeFor } from '../../domain/templates';
 import { placeThumbnail, THUMBNAIL_CHROME_CSS, type ThumbnailPlacement } from './thumbnailLayout';
 
 // One simple renderer per card: a same-origin srcdoc iframe running the existing
 // preview bootstrap (consumed read-only, not modified). The diagram renders with
-// the light default theme in BOTH appearances, with the item's own custom CSS, and
-// is then placed at 70% native size by thumbnailLayout.ts. The preview is
+// the light default theme in BOTH appearances (a bundled style template uses its
+// SVG theme; other stored CSS is ignored), and is then placed at 70% native size by thumbnailLayout.ts. The preview is
 // decorative: it takes no pointer or keyboard input; the card button opens the item.
 
 const FRAME_WIDTH = 1600; // initial layout width; replaced by the measured width
@@ -16,13 +16,17 @@ const FRAME_HEIGHT = 640; // enough native height for the visible preview band
 
 type Status = 'loading' | 'ready' | 'error';
 
-const RENDER_OPTIONS: RenderOptions = {
-  enableMultiTheme: false,
-  enableParticipantStyleEditing: false,
-  theme: 'theme-default',
-  stickyOffset: 0,
-  renderMode: 'html',
-};
+function renderOptionsFor(item: Item): RenderOptions {
+  const templateTheme = documentThemeFor(item);
+  return {
+    enableMultiTheme: false,
+    enableParticipantStyleEditing: false,
+    theme: templateTheme ?? 'theme-default',
+    stickyOffset: 0,
+    renderMode: templateTheme ? 'svg' : 'html',
+    svgLayout: 'natural',
+  };
+}
 
 export function DiagramThumbnail({ item }: { item: Item }) {
   const code = item.js ?? '';
@@ -39,9 +43,8 @@ function RenderedThumbnail({ item }: { item: Item }) {
   const srcdoc = useMemo(() => getCompleteHtml({ embed: true }), []);
   const latest = useRef(item);
   latest.current = item;
-  // Every input that changes the rendered thumbnail: DSL, CSS mode, its CSS source
-  // (html for ACSS) and the settings.
-  const frameKey = [item.js, item.cssMode, item.css, item.html, safeKey(item.cssSettings)].join('\u0000');
+  // Every input that changes the rendered thumbnail: DSL and template theme.
+  const frameKey = [item.js, documentThemeFor(item) ?? ''].join('\u0000');
 
   useEffect(() => {
     const box = boxRef.current;
@@ -64,8 +67,9 @@ function RenderedThumbnail({ item }: { item: Item }) {
 
     function measure() {
       const doc = frameRef.current?.contentDocument;
-      const diagram = doc?.querySelector('.sequence-diagram');
-      const participant = doc?.querySelector('.participant');
+      const svg = doc?.querySelector('#svg-mount svg');
+      const diagram = svg ?? doc?.querySelector('.sequence-diagram');
+      const participant = svg ? svg.querySelector('.participant-box') ?? svg : doc?.querySelector('.participant');
       if (!diagram || !participant) return;
       const d = diagram.getBoundingClientRect();
       const p = participant.getBoundingClientRect();
@@ -78,29 +82,11 @@ function RenderedThumbnail({ item }: { item: Item }) {
       setStatus('ready');
     }
 
-    // Same inputs as the Editor (AppRoot): ACSS scans the HTML, other modes compile
-    // the CSS, always with cssSettings. A compile that finishes after the inputs
-    // changed is dropped (disposed), so it cannot overwrite newer rules.
-    async function pushCss() {
-      const it = latest.current;
-      let css = '';
-      if (it.cssMode === 'css' || !it.cssMode) css = it.css ?? '';
-      else {
-        const source = it.cssMode === 'acss' ? it.html ?? '' : it.css ?? '';
-        try {
-          css = (await computeCss(source, it.cssMode, it.cssSettings)).code;
-        } catch {
-          css = '';
-        }
-      }
-      if (!disposed) post({ type: 'updateCss', css });
-    }
-
     // WebKit can drop a single render postMessage to a srcdoc iframe; re-post until
     // the bootstrap acknowledges it (same approach as PreviewFrame).
     function sendRender(tries: number) {
       if (disposed || acked) return;
-      post({ type: 'render', code: latest.current.js, options: RENDER_OPTIONS, token: 1 });
+      post({ type: 'render', code: latest.current.js, options: renderOptionsFor(latest.current), token: 1 });
       if (tries < 4) retry = setTimeout(() => sendRender(tries + 1), 300);
     }
 
@@ -116,7 +102,6 @@ function RenderedThumbnail({ item }: { item: Item }) {
           style.textContent = THUMBNAIL_CHROME_CSS;
           doc.head.appendChild(style);
         }
-        void pushCss();
         sendRender(0);
       } else if (msg.type === 'rendered' || msg.type === 'contentSize') {
         if (msg.type === 'rendered') acked = true;
@@ -171,14 +156,6 @@ function RenderedThumbnail({ item }: { item: Item }) {
       {status === 'error' && <span className="dh-thumb-note">Preview unavailable</span>}
     </span>
   );
-}
-
-function safeKey(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? '';
-  } catch {
-    return String(value);
-  }
 }
 
 export function EmptyDiagramPlaceholder() {

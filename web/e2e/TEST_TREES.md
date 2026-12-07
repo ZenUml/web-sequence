@@ -773,7 +773,6 @@ All paths relative to `/Users/pengxiao/workspaces/zenuml/web-sequence/web/`. Mar
 
 ### 6E. mode/shell interactions on any of the above
 - **Toggle Vim mode, then replay Tab/snippet/autopair/indent paths** → compartment reconfigure must not reorder the Prec.highest chain or break autopair [GAP — known-gap 10; zero vim-interaction tests]
-- **CSS editor variant**: default bracket set (`( [ { ' "` all pair), Emmet abbreviationTracker on Tab vs indent precedence [GAP — no CSS-editor typing test]
 
 ---
 
@@ -844,7 +843,7 @@ Paths absent from BOTH the tree and its 26 declared gaps. Sources verified in /U
 - **TT-I21** — Keyword-colliding opener `ifService.run() {` + Enter → body indents one unit (StatementBraceBlock must survive the #807 seam) → e2e — U6 covers completion after `ifService.` but nothing covers indentation of its block (taxonomy class 5).
 - **TT-I22** — if/else authoring: `if(x) {` Enter body Enter `}` ` else {` Enter → `}` dedents, else-body indents → e2e — multi-clause control flow is typed daily; only single-block openers are covered.
 - **TT-I23** — Vim mode ON × the whole Tab/snippet/autopair/indent chain → e2e — compartment reconfigure could reorder Prec precedence (the exact failure mode of e386b6e/b05e795); known-gap 10.
-- **TT-I24** — CSS editor: default bracket set pairs `[` and `'`; Emmet abbreviationTracker Tab expansion vs indent precedence → e2e — the CSS variant has zero typing-mechanics coverage.
+- **TT-I24** — (retired: the CSS editor was removed with custom CSS.)
 - **TT-I25** — Backspace at start-of-text on an indented empty body line → GAP-UNSURE whether CM6 deletes a full indent unit or one space → e2e to pin whichever is true.
 - **TT-I26** — Tab on a completely empty document/line → indents the empty line one unit → e2e (cheap add-on to F2) — boundary-position class (taxonomy 10).
 - **TT-I27** *(critic — full text: Critic additions #1)* — TRUE IME COMPOSITION EVENTS — an entire input-channel dimension is absent.

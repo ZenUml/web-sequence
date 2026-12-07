@@ -6,8 +6,8 @@
 //
 // SURFACE NOTES:
 //   - The renderer header's Download diagram control opens ExportDialog, which
-//     previews the current diagram and downloads PNG or SVG. SVG is intentionally
-//     unavailable with custom CSS; native dark SVG is supported.
+//     previews the current diagram and downloads PNG or SVG (always available;
+//     custom CSS was removed). Native dark SVG is supported.
 //   - EXP-3 checks the supported bulk JSON export (also covered by library.spec.js).
 //   - Malformed import (EXP-4): ImportFeedback surfaces an actionable alert.
 //   - Merge behavior is checked by EXP-5.

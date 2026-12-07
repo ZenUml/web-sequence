@@ -403,11 +403,6 @@ describe('CodeAppearanceBar geometry observation across page switches', () => {
           </div>
         </div>
         <CodeAppearanceBar themeId="ink" fontSize={16} onThemeChange={vi.fn()} onFontSizeChange={vi.fn()} />
-        <div className="editor-css-panel">
-          <div className="cm-editor" data-testid="css-editor">
-            <div className="cm-gutters" />
-          </div>
-        </div>
       </div>
     );
   }
@@ -430,7 +425,6 @@ describe('CodeAppearanceBar geometry observation across page switches', () => {
     const { rerender, unmount } = render(<Workspace page={1} />);
     flushFrames();
     expect(watched).toEqual(currentNodes());
-    const css = screen.getByTestId('css-editor');
 
     const replaced: Element[] = [];
     for (let page = 2; page <= 5; page += 1) {
@@ -451,9 +445,6 @@ describe('CodeAppearanceBar geometry observation across page switches', () => {
         expect(unobserved).toContain(el);
       }
     }
-    // The CSS editor was never replaced, so it was never dropped.
-    expect(unobserved).not.toContain(css);
-    expect(watched.has(css)).toBe(true);
 
     unmount();
     expect(disconnects).toBe(1);

@@ -113,7 +113,6 @@ function useInputModality() {
 // under an editor's last line only when that editor overflows.
 const EDITOR_SCOPES = {
   dsl: '.editor-source-stack',
-  css: '.editor-css-panel',
 } as const;
 type EditorKey = keyof typeof EDITOR_SCOPES;
 
@@ -162,7 +161,7 @@ function clippingBox(cm: HTMLElement, scope: HTMLElement): HTMLElement {
 // theme-coloured strip appears under them.
 function measureClearance(area: HTMLElement, bar: HTMLElement, current: Clearance): Clearance {
   const slot = slotBounds(area, bar);
-  const next: Clearance = { dsl: 0, css: 0 };
+  const next: Clearance = { dsl: 0 };
   for (const key of Object.keys(EDITOR_SCOPES) as EditorKey[]) {
     const scope = area.querySelector<HTMLElement>(EDITOR_SCOPES[key]);
     const cm = scope?.querySelector<HTMLElement>('.cm-editor');
@@ -188,10 +187,10 @@ function clearanceCss(c: Clearance): string {
 }
 
 /**
- * Inline code appearance control (theme + font size) shared by the DSL and
- * Custom CSS editors. It sits in one fixed slot at the bottom of the left
- * workspace, from the code text's left edge (never over the line-number lane)
- * to the code column's right edge, and stays there when Custom CSS expands.
+ * Inline code appearance control (theme + font size) for the DSL editor. It
+ * sits in one fixed slot at the bottom of the left workspace, from the code
+ * text's left edge (never over the line-number lane) to the code column's
+ * right edge.
  *
  * It appears on demand: when a mouse approaches the slot, while the pointer is
  * over it, while its theme menu is open, and while it holds keyboard focus. With
@@ -218,7 +217,7 @@ export function CodeAppearanceBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [touchMode, setTouchMode] = useState(false);
   const [slot, setSlot] = useState<Slot>({ left: null, right: null });
-  const [clearance, setClearance] = useState<Clearance>({ dsl: 0, css: 0 });
+  const [clearance, setClearance] = useState<Clearance>({ dsl: 0 });
   const clearanceRef = useRef(clearance);
   clearanceRef.current = clearance;
 
@@ -251,7 +250,7 @@ export function CodeAppearanceBar({
       const nextSlot = measureSlot(area);
       setSlot((s) => (s.left === nextSlot.left && s.right === nextSlot.right ? s : nextSlot));
       const next = measureClearance(area, bar, clearanceRef.current);
-      setClearance((c) => (c.dsl === next.dsl && c.css === next.css ? c : next));
+      setClearance((c) => (c.dsl === next.dsl ? c : next));
       if (ro) {
         // Watch the current editors only. AppRoot keys the DSL editor by page,
         // so a page switch replaces these nodes while the bar stays mounted;

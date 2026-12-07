@@ -8,8 +8,7 @@ export type ModalName =
   | 'help'
   | 'shortcuts'
   | 'createNew'
-  | 'pledge'
-  | 'acss';
+  | 'pledge';
 
 interface UiState {
   activePanel: LeftPanel;

@@ -1,12 +1,10 @@
 // web/src/editor/modes.ts (minimal; expanded in Task 12)
-import { css } from '@codemirror/lang-css';
 import type { Extension } from '@codemirror/state';
 import { zenumlSupport } from './zenumlLanguage';
 import { zenumlParticipantField } from './participantManager';
 import { cjkPunctuationAutocorrect } from './cjkAutocorrect';
-export type EditorLanguage = 'dsl' | 'css';
-export function languageExtension(lang: EditorLanguage): Extension[] {
-  if (lang === 'css') return [css()];
+export type EditorLanguage = 'dsl';
+export function languageExtension(_lang: EditorLanguage): Extension[] {
   // DSL uses the purpose-built ZenUML Lezer language (LRLanguage) — real
   // grammar-backed highlighting + participant tracking. ORDER MATTERS: the
   // participant field must come AFTER the language so syntaxTree(state) sees the

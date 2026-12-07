@@ -58,8 +58,9 @@ describe('previewBootstrap.runtime.js', () => {
   it('guards the message listener to the parent source', () => {
     expect(BOOTSTRAP).toContain('e.source !== parent');
   });
-  it('handles updateCss, getPng and evalConsole, and forwards codeChange', () => {
-    expect(BOOTSTRAP).toContain("'updateCss'");
+  it('handles getPng and evalConsole, forwards codeChange, and has no custom CSS rail', () => {
+    expect(BOOTSTRAP).not.toContain('updateCss');
+    expect(BOOTSTRAP).not.toContain('zenumlstyle');
     expect(BOOTSTRAP).toContain("'getPng'");
     expect(BOOTSTRAP).toContain("'evalConsole'");
     expect(BOOTSTRAP).toContain("type: 'codeChange'");
@@ -138,7 +139,7 @@ describe('previewBootstrap.runtime.js', () => {
     expect(postMessage).toHaveBeenCalledWith({ type: 'codeChange', code: 'A #FF0000' }, '*');
   });
   it('keeps the iframe transparent through HTML and SVG theme changes', async () => {
-    document.head.innerHTML = '<style id="zenuml-host-backing">html,body{background:transparent}</style><style id="zenumlstyle"></style>';
+    document.head.innerHTML = '<style id="zenuml-host-backing">html,body{background:transparent}</style>';
     document.body.innerHTML = '<div id="diagram"><div id="mounting-point"></div></div>';
     const listeners: Record<string, (event?: any) => void> = {};
     const parent = { postMessage: vi.fn() };
@@ -167,14 +168,14 @@ describe('previewBootstrap.runtime.js', () => {
     document.body.innerHTML = '';
     document.head.innerHTML = '';
   });
-  it('updates CSS without painting the iframe backing or rerendering', async () => {
-    document.head.innerHTML = '<style id="zenuml-host-backing">html,body{background:transparent}</style><style id="zenumlstyle"></style>';
-    document.body.innerHTML = '<div id="diagram"><div id="mounting-point"></div></div>';
+  it('keeps a natural-size SVG for desktop template themes and hides the HTML mount', async () => {
+    document.head.innerHTML = '<style id="zenuml-host-backing">html,body{background:transparent}</style>';
+    document.body.innerHTML = '<main id="demo"><div id="diagram"><div id="mounting-point"></div></div></main>';
     const listeners: Record<string, (event?: any) => void> = {};
     const parent = { postMessage: vi.fn() };
-    const renderCore = vi.fn(async () => {});
+    const renderToSvg = vi.fn(() => ({ svg: '<svg width="640" height="320" viewBox="0 0 640 320"></svg>', width: 640, height: 320 }));
     const frameWindow = {
-      zenuml: { default: class { render = renderCore; } },
+      zenuml: { default: class { render = vi.fn(async () => {}); }, renderToSvg },
       addEventListener: (type: string, listener: (event?: any) => void) => { listeners[type] = listener; },
     };
     const frameConsole = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((level) => [level, vi.fn()]));
@@ -182,20 +183,22 @@ describe('previewBootstrap.runtime.js', () => {
       frameWindow, document, parent, frameConsole, vi.fn(), undefined,
     );
     listeners.load();
-    listeners.message({ source: parent, data: { type: 'render', token: 7, code: 'A.b', options: { theme: 'theme-dark' } } });
-    await vi.waitFor(() => expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'rendered', token: 7 }), '*'));
-    listeners.message({ source: parent, data: { type: 'updateCss', css: '#diagram .bg-skin-canvas{background:#fff}' } });
-    expect(renderCore).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('zenumlstyle')?.textContent).toContain('background:#fff');
-    expect(document.getElementById('zenuml-host-backing')?.textContent).toContain('transparent');
-    expect(parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'surface' }), '*');
+    listeners.message({ source: parent, data: { type: 'render', token: 3, code: 'A.b', options: { theme: 'theme-ws-blue', renderMode: 'svg', svgLayout: 'natural' } } });
+    await vi.waitFor(() => expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'rendered', token: 3 }), '*'));
+    expect(renderToSvg).toHaveBeenCalledWith('A.b', expect.objectContaining({ theme: 'theme-ws-blue' }));
+    const svg = document.querySelector('#svg-mount svg') as SVGElement;
+    expect(svg.getAttribute('width')).toBe('640');
+    expect(svg.style.width).toBe('');
+    expect((document.getElementById('svg-mount') as HTMLElement).style.display).toBe('inline-block');
+    expect((document.getElementById('mounting-point') as HTMLElement).style.display).toBe('none');
+    expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'contentSize' }), '*');
     document.body.innerHTML = '';
     document.head.innerHTML = '';
   });
   it('passes the initial dark palette before the first render and rejects a late older render', async () => {
     document.documentElement.setAttribute('data-zenuml-initial-theme', 'theme-dark');
     document.documentElement.setAttribute('data-zenuml-initial-palette', encodeURIComponent(JSON.stringify({ frameBg: '#343F4B' })));
-    document.head.innerHTML = '<style id="zenumlstyle"></style>';
+    document.head.innerHTML = '';
     document.body.innerHTML = '<div id="diagram"><div id="mounting-point"></div></div>';
     const listeners: Record<string, (event?: any) => void> = {};
     const parent = { postMessage: vi.fn() };
@@ -240,7 +243,7 @@ describe('previewBootstrap.runtime.js', () => {
     expect(BOOTSTRAP).toContain("'100%'");
   });
   it('forwards explicit backing to core exports and leaves the default transparent', async () => {
-    document.head.innerHTML = '<style id="zenuml-host-backing">html,body{background:transparent}</style><style id="zenumlstyle"></style>';
+    document.head.innerHTML = '<style id="zenuml-host-backing">html,body{background:transparent}</style>';
     document.body.innerHTML = '<div id="diagram"><div id="mounting-point"></div></div>';
     const listeners: Record<string, (event?: any) => void> = {};
     const parent = { postMessage: vi.fn() };
@@ -270,7 +273,7 @@ describe('previewBootstrap.runtime.js', () => {
     document.head.innerHTML = '';
   });
   it('asks core to flatten native SVG once, then rasterizes that SVG without another backing fill', async () => {
-    document.head.innerHTML = '<style id="zenumlstyle"></style>';
+    document.head.innerHTML = '';
     document.body.innerHTML = '<div id="diagram"><div id="mounting-point"></div></div>';
     const listeners: Record<string, (event?: any) => void> = {};
     const parent = { postMessage: vi.fn() };
@@ -299,49 +302,5 @@ describe('previewBootstrap.runtime.js', () => {
     expect(BOOTSTRAP).not.toContain('context.fillRect(');
     document.body.innerHTML = '';
     document.head.innerHTML = '';
-  });
-  // Custom CSS must win over the core stylesheet at equal specificity. @zenuml/core
-  // appends its own <style> to <head> at runtime, AFTER the #zenumlstyle rail from
-  // the srcdoc, so a user rule like `.zenuml .participant { color }` lost to
-  // `.zenuml .text-skin-participant` and never applied.
-  it("keeps the user CSS rail (#zenumlstyle) last in <head> after core injects styles", async () => {
-    document.head.innerHTML = "<style id=\"zenuml-host-backing\">html,body{background:transparent}</style><style id=\"zenumlstyle\"></style>";
-    document.body.innerHTML = "<div id=\"diagram\"><div id=\"mounting-point\"></div></div>";
-    const injectCoreStyle = (tag: string) => {
-      const style = document.createElement("style");
-      style.dataset.core = tag;
-      document.head.appendChild(style);
-    };
-    const listeners: Record<string, (event?: any) => void> = {};
-    const parent = { postMessage: vi.fn() };
-    const frameWindow = {
-      zenuml: {
-        default: class {
-          constructor() { injectCoreStyle("init"); }
-          render = vi.fn(async () => { injectCoreStyle("render"); });
-        },
-      },
-      addEventListener: (type: string, listener: (event?: any) => void) => { listeners[type] = listener; },
-    };
-    const frameConsole = Object.fromEntries(["log", "info", "warn", "error", "debug"].map((level) => [level, vi.fn()]));
-    new Function("window", "document", "parent", "console", "requestAnimationFrame", "ResizeObserver", BOOTSTRAP)(
-      frameWindow, document, parent, frameConsole, vi.fn(), undefined,
-    );
-    const lastStyleId = () => document.head.lastElementChild?.id;
-
-    listeners.load();
-    expect(lastStyleId()).toBe("zenumlstyle");
-
-    listeners.message({ source: parent, data: { type: "render", code: "A.b", options: { renderMode: "html" } } });
-    await vi.waitFor(() => expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "rendered" }), "*"));
-    expect(lastStyleId()).toBe("zenumlstyle");
-
-    injectCoreStyle("late");
-    listeners.message({ source: parent, data: { type: "updateCss", css: ".zenuml .participant{color:red}" } });
-    expect(lastStyleId()).toBe("zenumlstyle");
-    expect(document.getElementById("zenumlstyle")!.textContent).toBe(".zenuml .participant{color:red}");
-    // The host backing stays before the user rail, so custom CSS can override it.
-    const ids = [...document.head.children].map((el) => el.id);
-    expect(ids.indexOf("zenuml-host-backing")).toBeLessThan(ids.indexOf("zenumlstyle"));
   });
 });

@@ -28,20 +28,15 @@ export function genItemId(): string {
 interface EditorState {
   currentItem: Item | null;
   dirty: boolean;
-  // unsavedCount tracks code/content edits since the last save (setDsl/setCss increments it).
+  // unsavedCount tracks code/content edits since the last save (setDsl increments it).
   // Title/id metadata edits set dirty but do NOT increment unsavedCount — those are
   // lightweight metadata changes that don't represent "code work" to the autosave heuristic.
   unsavedCount: number;
   saving: boolean;
   loadItem(item: Item): void;
   setDsl(js: string): void;
-  setCss(css: string): void;
   setJsMode(m: JsMode): void;
-  setCssMode(m: CssMode): void;
   setHtmlMode(m: HtmlMode): void;
-  // ACSS (Atomizer) config edited via AtomicCssSettingsModal (REQ-ED-2). Stored on
-  // the item; the CSS transpile effect re-runs when cssSettings changes.
-  setCssSettings(settings: unknown): void;
   addPage(title?: string): void;
   deletePage(pageId: string): void;
   switchPage(pageId: string): void;
@@ -66,12 +61,8 @@ export const useEditorStore = create<EditorState>((set) => ({
   loadItem: (item) => set({ currentItem: migrateToPages(item), dirty: false, unsavedCount: 0, saving: false }),
   setDsl: (js) => set((s) => s.currentItem && !s.currentItem.isReadOnly
     ? { currentItem: applyPageEdit(s.currentItem, s.currentItem.currentPageId, { js }), dirty: true, unsavedCount: s.unsavedCount + 1 } : s),
-  setCss: (css) => set((s) => s.currentItem && !s.currentItem.isReadOnly
-    ? { currentItem: applyPageEdit(s.currentItem, s.currentItem.currentPageId, { css }), dirty: true, unsavedCount: s.unsavedCount + 1 } : s),
   setJsMode: (jsMode) => set((s) => s.currentItem && !s.currentItem.isReadOnly ? { currentItem: { ...s.currentItem, jsMode }, dirty: true } : s),
-  setCssMode: (cssMode) => set((s) => s.currentItem && !s.currentItem.isReadOnly ? { currentItem: { ...s.currentItem, cssMode }, dirty: true } : s),
   setHtmlMode: (htmlMode) => set((s) => s.currentItem && !s.currentItem.isReadOnly ? { currentItem: { ...s.currentItem, htmlMode }, dirty: true } : s),
-  setCssSettings: (cssSettings) => set((s) => s.currentItem && !s.currentItem.isReadOnly ? { currentItem: { ...s.currentItem, cssSettings }, dirty: true, unsavedCount: s.unsavedCount + 1 } : s),
   addPage: (title) => set((s) => s.currentItem && !s.currentItem.isReadOnly ? { currentItem: addPage(s.currentItem, title), dirty: true } : s),
   deletePage: (pageId) => set((s) => s.currentItem && !s.currentItem.isReadOnly ? { currentItem: deletePage(s.currentItem, pageId), dirty: true } : s),
   // FIX 8: switchPage marks dirty so auto-save persists the page position change.
