@@ -171,7 +171,8 @@ test('IOL-3 — declining keeps locals untouched, no cloud write', async ({ page
 test('IOL-4 — import batch over the free cap stays local and can be retried', async ({ page }, testInfo) => {
   const email = 'iol4-quota@test.local';
   const uid = uidForEmail(email);
-  await setDoc(`users/${uid}`, { items: { ownedA: true, ownedB: true, ownedC: true } });
+  const ten = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`owned${i}`, true]));
+  await setDoc(`users/${uid}`, { items: ten });
   await gotoFresh(page);
   await typeDsl(page, 'A\nB\nA->B: local quota item');
   await saveViaShortcut(page);
@@ -184,7 +185,7 @@ test('IOL-4 — import batch over the free cap stays local and can be retried', 
   await page.screenshot({ path: testInfo.outputPath('IOL-4-blocked-import.png'), fullPage: true });
 
   const userDoc = await getDoc(`users/${uid}`);
-  expect(Object.keys(userDoc.items).sort()).toEqual(['ownedA', 'ownedB', 'ownedC']);
+  expect(Object.keys(userDoc.items).sort()).toEqual(Object.keys(ten).sort());
   const localIndex = await page.evaluate(() => JSON.parse(localStorage.getItem('items') || '{}'));
   expect(Object.keys(localIndex).length).toBeGreaterThan(0);
   expect(await page.evaluate(() => localStorage.getItem('askedToImportCreations'))).toBeNull();
@@ -484,26 +485,46 @@ test('SUB-3 — anonymous Upgrade → sign-in → resumes checkout', async ({ pa
     .toBe(1);
 });
 
-test('SUB-4 — free user over the cap → limit notice + cloud write withheld', async ({ page }) => {
+test('SUB-4 — free user at the 10-diagram cap: a NEW diagram is refused with a notice, nothing written', async ({ page }, testInfo) => {
   const email = 'sub4@test.local';
   const uid = uidForEmail(email);
-  // Seed the user already AT the cap (4 owned ids → ownedIds.length 4 > free limit 3),
-  // so the NEXT save is withheld and the limit notice fires.
-  await setDoc(`users/${uid}`, { items: { a: true, b: true, c: true, d: true } });
+  const ten = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`own${i}`, true]));
+  await setDoc(`users/${uid}`, { items: ten });
   await gotoFresh(page);
   await signInViaEmulator(page, { email });
-  await typeDsl(page, 'A\nB\nA->B: fifth');
+  await typeDsl(page, 'A\nB\nA->B: eleventh');
   // save() enforces the cap only once the subscription read has resolved (its race
-  // guard fails open while loading). ⌘S fires sooner than the old two menu clicks
-  // did, so give the post-sign-in subscription read time to finish first.
+  // guard fails open while loading); give the post-sign-in read time to finish.
   await page.waitForTimeout(2_000);
   await saveViaShortcut(page);
-  await expect(page.locator('[data-testid="limit-notice"]')).toBeVisible({ timeout: 15_000 });
+  const notice = page.locator('[data-testid="limit-notice"]');
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('dialog')).toContainText('up to 10 diagrams');
   await expect(page.locator('[data-testid="limit-upgrade"]')).toBeVisible();
-  // Firestore side-effect: still exactly 4 owned ids — the new item's cloud write was
-  // withheld (kept local only).
+  await page.screenshot({ path: testInfo.outputPath('SUB-4-cap-notice.png') });
+  await expect(page.locator('[data-testid="header-savestate"]')).not.toHaveAttribute('data-state', 'saved');
   const userDoc = await getDoc(`users/${uid}`);
-  expect(Object.keys(userDoc.items)).toHaveLength(4);
+  expect(Object.keys(userDoc.items).sort()).toEqual(Object.keys(ten).sort());
+});
+
+// The reported bug: an over-cap free user edited an existing diagram and the edit
+// never reached the cloud. A diagram the user owns must always save.
+test('SUB-4b — free user owning 11 diagrams edits one: the cloud copy is updated', async ({ page }) => {
+  const email = 'sub4b@test.local';
+  const uid = uidForEmail(email);
+  const eleven = Array.from({ length: 11 }, (_, i) => `sub4b-${i}`);
+  await setDoc(`users/${uid}`, { items: Object.fromEntries(eleven.map((id) => [id, true])) });
+  for (const id of eleven) await seedItem(uid, id, { title: id, js: `A->B: ${id}` });
+  await gotoFresh(page);
+  await signInViaEmulator(page, { email });
+  await page.goto('/?id=sub4b-0');
+  await expect(editorLocator(page)).toContainText('A->B: sub4b-0', { timeout: 15_000 });
+  await page.waitForTimeout(2_000);
+  await typeDsl(page, 'A\nB\nA->B: edited over cap');
+  await saveViaShortcut(page);
+  await expect(page.locator('[data-testid="header-savestate"]')).toHaveAttribute('data-state', 'saved', { timeout: 15_000 });
+  await expect(page.locator('[data-testid="limit-notice"]')).toHaveCount(0);
+  await expect.poll(async () => (await getDoc('items/sub4b-0')).js, { timeout: 15_000 }).toContain('edited over cap');
 });
 
 test('SUB-5 — paid user sees the plan row in the profile menu', async ({ page }) => {

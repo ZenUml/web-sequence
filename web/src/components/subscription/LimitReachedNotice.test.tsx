@@ -6,7 +6,7 @@ function setup(over: Partial<LimitReachedNoticeProps> = {}) {
   const props: LimitReachedNoticeProps = {
     open: true,
     onOpenChange: vi.fn(),
-    limit: 3,
+    limit: 10,
     onUpgrade: vi.fn(),
     ...over,
   };
@@ -16,11 +16,11 @@ function setup(over: Partial<LimitReachedNoticeProps> = {}) {
 
 describe('LimitReachedNotice', () => {
   it('shows the limit count in the notice copy', () => {
-    setup({ limit: 3 });
+    setup({ limit: 10 });
     // The "N-diagram limit" copy lives in the dialog description; assert against
     // the rendered modal (the notice + its surrounding dialog content).
     const dialog = screen.getByTestId('limit-notice').closest('[role="dialog"]');
-    expect(dialog?.textContent).toContain('3-diagram limit');
+    expect(dialog?.textContent).toContain('up to 10 diagrams');
   });
 
   it('upgrade button calls onUpgrade and NOT onOpenChange', () => {

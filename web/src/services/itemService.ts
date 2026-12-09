@@ -16,11 +16,7 @@ export { IdentityChangedError, type SaveItemsGuard };
 // Factory so tests/hooks inject the auth/online context instead of reading globals
 // (NFR-3: no window.* as the integration mechanism).
 export function makeItemService(getAuth: AuthContextGetter) {
-  // `skipCloud` (REQ-SUB-5 softened plan-limit): keep the local write but DO NOT
-  // touch Firestore. The save-seam uses this for an over-cap save so the user's
-  // diagram is preserved on-device while the cloud copy is withheld — enforcement
-  // without a blocking alert. The signed-out path is already local-only.
-  async function setItem(id: string, item: Item, opts?: { skipCloud?: boolean; guard?: SaveItemsGuard }): Promise<SaveItemOutcome> {
+  async function setItem(id: string, item: Item, opts?: { guard?: SaveItemsGuard }): Promise<SaveItemOutcome> {
     const assertCurrent = (writesStarted = false) => {
       if (opts?.guard && (getAuth().uid !== opts.guard.expectedUid || opts.guard.isCurrent?.() === false)) throw new IdentityChangedError(writesStarted);
     };
@@ -32,8 +28,6 @@ export function makeItemService(getAuth: AuthContextGetter) {
     // Local write always (sync, fast feedback). The `code` slot is handled by saveLastCode.
     await localStore.set(id, clean);
     assertCurrent(true);
-
-    if (opts?.skipCloud) return { status: 'local' }; // over-cap save: local kept, cloud withheld.
 
     const { uid, online } = getAuth();
     // Signed-out: keep the local index in sync (mirrors users/{uid}.items) so the

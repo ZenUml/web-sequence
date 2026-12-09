@@ -115,7 +115,7 @@ export function AppRoot() {
   // REQ-PST-2: auto-save loop — fires every AUTO_SAVE_INTERVAL when enabled + unsaved edits exist.
   // `save` is defined later in this function; useAutoSave reads it via ref so no stale closure
   // (same pattern as PreviewFrame's cbRef — interval keyed only on `enabled`).
-  useAutoSave({ enabled: autoSave, hasUnsaved: dirty, onSave: () => void save() });
+  useAutoSave({ enabled: autoSave, hasUnsaved: dirty, onSave: () => void save({ auto: true }) });
 
   // ⌘S / Ctrl+S manual save. `save` is defined later and re-created each render, so the
   // keydown listener (registered once, keyed on [isEmbed]) calls it through a ref kept
@@ -124,7 +124,7 @@ export function AppRoot() {
   const saveRef = useRef(save);
   saveRef.current = save;
 
-  const [saveFeedback, setSaveFeedback] = useState<{error: boolean; queued: boolean; withheld?: boolean}>({error:false, queued:false});
+  const [saveFeedback, setSaveFeedback] = useState<{error: boolean; queued: boolean}>({error:false, queued:false});
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
   const saveGeneration = useRef(0);
   const saveAttempt = useRef<object | null>(null);
@@ -242,12 +242,11 @@ export function AppRoot() {
 
   // M04: plan-limit notice + pricing billing-period state.
   const [limitNoticeOpen, setLimitNoticeOpen] = useState(false);
-  // Which item id has already triggered the over-cap notice + free_limit_reached analytics.
-  // With auto-save ON, save() runs every 15s; without this guard the over-limit branch
-  // (which intentionally never markSaved()s, so dirty stays true) would re-pop the
-  // dismissed LimitReachedNotice and re-fire the analytics envelope on every tick.
-  // We notify once per cap-hit episode; it resets when a save actually succeeds.
-  const limitNotifiedRef = useRef<string | null>(null);
+  // Id of a NEW diagram whose save was refused because the plan's cap is reached. It
+  // stays dirty (nothing was stored), so auto-save skips it instead of re-reading the
+  // count and re-opening the notice every 15 s. A manual save (⌘S, New) checks again,
+  // so the user can save it after deleting a diagram or upgrading.
+  const capBlockedIdRef = useRef<string | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>('monthly');
 
   // REQ-PST (M02 Task 16): library panel — items list from hook.
@@ -604,9 +603,10 @@ export function AppRoot() {
 
   // `silent`: the save is not a user-visible "I saved" moment (the first-content
   // persist of a New diagram, #951), so it must not open the one-time notice.
-  async function save(opts: { silent?: boolean } = {}): Promise<boolean> {
+  async function save(opts: { silent?: boolean; auto?: boolean } = {}): Promise<boolean> {
     const it = useEditorStore.getState().currentItem;
     if (!it || it.isReadOnly || saveAttempt.current) return false;
+    if (opts.auto && capBlockedIdRef.current === it.id) return false;
     const attempt = {};
     saveAttempt.current = attempt;
     const generation = saveGeneration.current;
@@ -622,7 +622,8 @@ export function AppRoot() {
     setSaveFeedback({error:false, queued:false});
     track('diagram_save_clicked', {category:'ui', label:!uid ? 'not-logged-in' : itemToSave.id ? 'saved' : 'new'});
     try {
-      // Preserve the legacy fail-open cap check, sampled before membership insertion.
+      // Fail-open cap check on the pre-insert ownership map. Only a NEW diagram can be
+      // refused; a diagram the user already owns always saves (isOverFileLimit).
       let overLimit = false;
       if (uid && online && !subLoading) {
         try {
@@ -631,22 +632,21 @@ export function AppRoot() {
         } catch { /* count read failure must not withhold an otherwise valid save */ }
       }
       if (!current()) return false;
-      if (uid && online && !overLimit) await ensureUser(uid);
-      if (!current()) return false;
-      const outcome = await itemService.setItem(itemToSave.id, itemToSave, {skipCloud:overLimit, guard});
-      if (!current()) return false;
       if (overLimit) {
-        // A local-only retry must never inherit a previous clean cloud-success label.
-        useEditorStore.setState({dirty:true});
+        // Nothing is written (no local-only copy), so the diagram stays unsaved and
+        // the header keeps saying so. Auto-save will not retry it (capBlockedIdRef).
+        capBlockedIdRef.current = itemToSave.id;
         setCloudConfirmed(false);
-        setSaveFeedback({error:false, queued:false, withheld:true});
-        if (limitNotifiedRef.current !== itemToSave.id) {
-          limitNotifiedRef.current = itemToSave.id;
-          setLimitNoticeOpen(true);
-          track('free_limit_reached', {category:'3 diagrams limit', label:'Save'});
-        }
-        return false; // locally retained, deliberately not cloud-synced or clean
+        setLimitNoticeOpen(true);
+        // Analytics category kept as-is so saved Mixpanel reports keep matching.
+        track('free_limit_reached', {category:'3 diagrams limit', label:'Save'});
+        return false;
       }
+      if (uid && online) await ensureUser(uid);
+      if (!current()) return false;
+      const outcome = await itemService.setItem(itemToSave.id, itemToSave, {guard});
+      if (!current()) return false;
+      if (capBlockedIdRef.current === itemToSave.id) capBlockedIdRef.current = null;
       if (uid) {
         if (outcome?.status === 'queued') {
           // Preserve queued cloud persistence without blocking local feedback on an offline user read.
@@ -659,7 +659,6 @@ export function AppRoot() {
         }
       }
       if (!current()) return false;
-      limitNotifiedRef.current = null;
       setSaveFeedback({error:false, queued:outcome?.status === 'queued'});
       setCloudConfirmed(outcome?.status === 'cloud');
       track('diagram_save_succeeded', {feature_area:'editor', destination:outcome?.status ?? 'local'});
@@ -1406,7 +1405,6 @@ export function AppRoot() {
         saving={saving}
         saveError={saveFeedback.error}
         syncPending={saveFeedback.queued}
-        cloudWithheld={saveFeedback.withheld}
         cloudConfirmed={cloudConfirmed}
         onRetrySave={() => void save()}
         savedLocally={savedLocally}

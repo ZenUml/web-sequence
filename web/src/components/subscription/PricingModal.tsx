@@ -56,7 +56,7 @@ const TIERS: TierSpec[] = [
       'Real time sequence diagram editor',
       'Export diagrams to PNG',
       'Sharable online diagrams',
-      'Up to 3 saved diagram files',
+      'Up to 10 saved diagram files',
     ],
   },
   {

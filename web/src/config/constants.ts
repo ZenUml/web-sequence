@@ -12,7 +12,7 @@ export const APP_VERSION = '2026.6.7';
 export const AUTO_SAVE_INTERVAL = 15000;     // ms (REQ-PST-2)
 export const UNSAVED_WARNING_COUNT = 15;     // edits before save-button nudge (REQ-PST-3)
 export const PREVIEW_DEBOUNCE = 500;         // ms (REQ-PRV-1)
-export const FILE_LIMITS = { free: 3, basic: 20 } as const; // plus = unlimited (REQ-SUB-5)
+export const FILE_LIMITS = { free: 10, basic: 20 } as const; // plus = unlimited (REQ-SUB-5; free raised 3 → 10 on 2026-12-09)
 
 export const LS_KEYS = {
   code: 'code',
