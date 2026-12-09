@@ -834,21 +834,25 @@ describe('AppRoot — M04 save-seam plan limit', () => {
     expect(useEditorStore.getState().currentItem?.id).toBe(originalId);
   });
 
-  it('(a) free user at 4 owned saving a NEW item → cloud SKIPPED (skipCloud), no membership write, notice opens', async () => {
-    userSvc.getUserItemIds.mockResolvedValue(['a', 'b', 'c', 'd']); // 4 owned, over free cap 3
+  const owned = (n: number) => Array.from({ length: n }, (_, i) => `owned-${i}`);
+
+  it('(a) free user at 10 owned saving a NEW diagram → nothing written, notice names the 10-diagram cap, stays unsaved', async () => {
+    const { useEditorStore: store } = await import('../state/editorStore');
+    userSvc.getUserItemIds.mockResolvedValue(owned(10));
     await bootSignedIn();
-    // Wait for subscription to resolve to free (loading→false).
     await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
+    act(() => { store.getState().setDsl('A.eleventh'); });
     await clickSave();
-    await waitFor(() => expect(itemSvc.setItem).toHaveBeenCalled());
-    const call = itemSvc.setItem.mock.calls.at(-1)!;
-    expect(call[2]).toEqual(expect.objectContaining({ skipCloud: true }));
+    const notice = await screen.findByTestId('limit-notice');
+    expect(notice.closest('[role="dialog"]')).toHaveTextContent(/10 diagrams/);
+    expect(itemSvc.setItem).not.toHaveBeenCalled(); // no local-only copy either
     expect(userSvc.setItemForUser).not.toHaveBeenCalled();
-    expect(await screen.findByTestId('limit-notice')).toBeInTheDocument();
+    expect(store.getState().dirty).toBe(true);
+    expect(screen.queryByText(/Saved locally/i)).toBeNull();
   });
 
-  it('(b) free user at EXACTLY 3 owned saving the 4th NEW item → cloud write proceeds (legacy admits limit+1)', async () => {
-    userSvc.getUserItemIds.mockResolvedValue(['a', 'b', 'c']); // 3 owned, == cap
+  it('(b) free user at 9 owned saving a NEW (10th) diagram → cloud write proceeds', async () => {
+    userSvc.getUserItemIds.mockResolvedValue(owned(9));
     await bootSignedIn();
     await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
     await clickSave();
@@ -859,23 +863,28 @@ describe('AppRoot — M04 save-seam plan limit', () => {
     expect(screen.queryByTestId('limit-notice')).not.toBeInTheDocument();
   });
 
-  it('(c) free user at 4 owned RE-SAVING an already-owned item → cloud SKIPPED (no includes exemption)', async () => {
+  // The reported bug: a free user over the cap edited an existing diagram; the save
+  // stayed local, dirty flipped back, auto-save retried every 15 s forever, and a
+  // reopen read the stale cloud copy. A diagram the user owns must always save.
+  it('(c) user owning 11+ diagrams edits one of them → cloud updated, membership kept, clean, no notice', async () => {
     const { useEditorStore: store } = await import('../state/editorStore');
     render(<AppRoot />);
     await screen.findByTestId('header-title');
-    // Owned set INCLUDES the current item's id → this is a re-save of an owned item.
     const currentId = store.getState().currentItem!.id;
-    userSvc.getUserItemIds.mockResolvedValue([currentId, 'b', 'c', 'd']); // 4 owned (over cap)
+    userSvc.getUserItemIds.mockResolvedValue([currentId, ...owned(11)]);
     await act(async () => {
       useAuthStore.setState({ user: signedInUser, authReady: true, online: true });
     });
     await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
+    act(() => { store.getState().setDsl('A.edited'); });
     await clickSave();
     await waitFor(() => expect(itemSvc.setItem).toHaveBeenCalled());
     const call = itemSvc.setItem.mock.calls.at(-1)!;
-    expect(call[2]).toEqual(expect.objectContaining({ skipCloud: true }));
-    expect(userSvc.setItemForUser).not.toHaveBeenCalled();
-    expect(await screen.findByTestId('limit-notice')).toBeInTheDocument();
+    expect(call[0]).toBe(currentId);
+    expect(call[2]?.skipCloud).toBeFalsy();
+    await waitFor(() => expect(userSvc.setItemForUser).toHaveBeenCalled());
+    await waitFor(() => expect(store.getState().dirty).toBe(false));
+    expect(screen.queryByTestId('limit-notice')).not.toBeInTheDocument();
   });
 
   it('(d) RACE GUARD — saving while subscription is STILL LOADING → cloud proceeds, NO notice', async () => {
@@ -892,25 +901,33 @@ describe('AppRoot — M04 save-seam plan limit', () => {
     expect(screen.queryByTestId('limit-notice')).not.toBeInTheDocument();
   });
 
-  // Discriminating (adversarial review #1): the over-limit branch must NOT clear the
-  // editor's dirty/unsaved state. The cloud write was withheld (skipCloud), so the
-  // diagram is NOT synced — calling markSaved() would falsely present it as a clean
-  // cloud save (silent data-loss risk). Reverting to the unconditional markSaved()
-  // makes dirty=false / unsavedCount=0 here → fails.
-  it('(e) over-limit save does NOT clear dirty/unsaved state (no false clean-save signal)', async () => {
-    const { useEditorStore: store } = await import('../state/editorStore');
-    userSvc.getUserItemIds.mockResolvedValue(['a', 'b', 'c', 'd']); // over free cap
-    await bootSignedIn();
-    await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
-    // Make a real content edit so dirty=true / unsavedCount>0 going into the save.
-    act(() => { store.getState().setDsl('A.x'); });
-    expect(store.getState().dirty).toBe(true);
-    expect(store.getState().unsavedCount).toBeGreaterThan(0);
-    await clickSave();
-    await waitFor(() => expect(screen.queryByTestId('limit-notice')).toBeInTheDocument());
-    // Cloud was withheld → state must remain dirty/unsaved (user keeps being prompted).
-    expect(store.getState().dirty).toBe(true);
-    expect(store.getState().unsavedCount).toBeGreaterThan(0);
+  // A blocked new diagram must not start an endless auto-save loop: auto-save skips it
+  // (no repeated count reads, no re-opened notice). A manual save checks again, so a
+  // user who deletes a diagram or upgrades can then save it.
+  it('(e) blocked new diagram: auto-save does not retry it; a manual save re-checks', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { useEditorStore: store } = await import('../state/editorStore');
+      userSvc.getUserItemIds.mockResolvedValue(owned(10));
+      await bootSignedIn();
+      await waitFor(() => expect(subSvc.retrieveSubscription).toHaveBeenCalledWith('u1'));
+      act(() => { store.getState().setDsl('A.eleventh'); });
+      await clickSave();
+      await screen.findByTestId('limit-notice');
+      await userEvent.click(screen.getByTestId('limit-dismiss'));
+      const reads = userSvc.getUserItemIds.mock.calls.length;
+      await act(async () => { vi.advanceTimersByTime(15_000 * 3); });
+      expect(userSvc.getUserItemIds.mock.calls.length).toBe(reads);
+      expect(screen.queryByTestId('limit-notice')).toBeNull();
+      expect(itemSvc.setItem).not.toHaveBeenCalled();
+      // The user deleted a diagram elsewhere: a manual save now succeeds.
+      userSvc.getUserItemIds.mockResolvedValue(owned(9));
+      await clickSave();
+      await waitFor(() => expect(itemSvc.setItem).toHaveBeenCalled());
+      await waitFor(() => expect(store.getState().dirty).toBe(false));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Discriminating (adversarial review, finding 1): a transient getUserItemIds error
@@ -972,9 +989,9 @@ describe('AppRoot — import-on-login quota preflight', () => {
     await screen.findByRole('dialog', { name: 'Import local diagrams?' });
   }
 
-  it('blocks the whole import over the exact free cap and preserves local copies for retry', async () => {
+  it('blocks the whole import over the exact free cap (10) and preserves local copies for retry', async () => {
     itemSvc.saveItems.mockClear();
-    userSvc.getUserItemIds.mockResolvedValue(['owned-a', 'owned-b', 'owned-c']);
+    userSvc.getUserItemIds.mockResolvedValue(['owned-a', 'owned-b', 'owned-c', 'owned-d', 'owned-e', 'owned-f', 'owned-g', 'owned-h', 'owned-i', 'owned-j']);
     await bootWithLocalItem('new-local');
     await userEvent.click(screen.getByTestId('import-confirm'));
     expect(await screen.findByTestId('import-error')).toHaveTextContent(/exceed your account diagram limit/);
@@ -984,7 +1001,7 @@ describe('AppRoot — import-on-login quota preflight', () => {
   });
 
   it('allows an import containing only IDs already owned at the free cap', async () => {
-    userSvc.getUserItemIds.mockResolvedValue(['owned-a', 'owned-b', 'owned-c']);
+    userSvc.getUserItemIds.mockResolvedValue(['owned-a', 'owned-b', 'owned-c', 'owned-d', 'owned-e', 'owned-f', 'owned-g', 'owned-h', 'owned-i', 'owned-j']);
     await bootWithLocalItem('owned-a');
     await userEvent.click(screen.getByTestId('import-confirm'));
     await waitFor(() => expect(itemSvc.saveItems).toHaveBeenCalledWith(expect.objectContaining({ 'owned-a': expect.any(Object) }), expect.any(Object)));
@@ -1301,7 +1318,7 @@ describe('AppRoot — analytics envelope parity (REQ-ANL-1, adversarial review)'
   });
 
   it("'free_limit_reached' (over-cap save) uses legacy category '3 diagrams limit' + label 'Save'", async () => {
-    userSvc.getUserItemIds.mockResolvedValue(['a', 'b', 'c', 'd']); // over free cap
+    userSvc.getUserItemIds.mockResolvedValue(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']); // at the free cap; a new save is refused
     render(<AppRoot />);
     await screen.findByTestId('header-title');
     await act(async () => {
@@ -2714,28 +2731,28 @@ describe('AppRoot save recovery and ownership', () => {
     expect(useEditorStore.getState().dirty).toBe(false);
     expect(itemSvc.setItem).toHaveBeenCalledTimes(1);
   });
-  it('keeps queued local work truthful when online retry hits the cloud plan limit', async () => {
+  it('keeps queued local work truthful when online retry of a NEW diagram hits the 10-diagram cap', async () => {
     await boot();
     act(() => useAuthStore.setState({user:{uid:'u1',displayName:'Ada',email:null,photoURL:null},online:false}));
     itemSvc.setItem.mockResolvedValueOnce({status:'queued'});
     await saveShortcut();
     await screen.findByRole('button', {name:'Retry sync'});
     expect(useEditorStore.getState().dirty).toBe(false);
-    userSvc.getUserItemIds.mockResolvedValue(['owned-a','owned-b','owned-c','owned-d']);
+    const writes = itemSvc.setItem.mock.calls.length;
+    userSvc.getUserItemIds.mockResolvedValue(['owned-a','owned-b','owned-c','owned-d','owned-e','owned-f','owned-g','owned-h','owned-i','owned-j']);
     act(() => useAuthStore.setState({online:true}));
     await userEvent.click(screen.getByRole('button', {name:'Retry sync'}));
     await screen.findByTestId('limit-notice');
-    expect(itemSvc.setItem.mock.calls.at(-1)?.[2]).toEqual(expect.objectContaining({skipCloud:true}));
+    expect(itemSvc.setItem.mock.calls.length).toBe(writes); // refused: nothing rewritten
     expect(screen.getByTestId('header-savestate')).not.toHaveAttribute('data-state','saved');
-    expect(useEditorStore.getState().dirty).toBe(true);
-    expect(screen.getByText('Saved locally. Cloud save is paused at your plan limit.')).toBeInTheDocument();
     expect(useEditorStore.getState().currentItem?.js).toBe('A -> B: retained');
     await userEvent.click(screen.getByTestId('limit-dismiss'));
     const {createShare} = await import('../services/cloudFunctions');
     vi.mocked(createShare).mockClear();
     await userEvent.click(screen.getByTestId('share-button'));
     await userEvent.click(await screen.findByTestId('share-create'));
-    await waitFor(() => expect(screen.getByTestId('share-panel')).toHaveAttribute('data-state','create-failed'));
+    // Sharing saves first; the refused diagram cannot be shared and the cap notice returns.
+    expect(await screen.findByTestId('limit-notice')).toBeInTheDocument();
     expect(createShare).not.toHaveBeenCalled();
   });
   it('does not clear a later edit when a held save succeeds, and ignores duplicate saves', async () => {

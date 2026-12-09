@@ -1,8 +1,8 @@
 import { Dialog, DialogContent, Button } from '../../ui';
 
-// REQ-SUB-5 (softened): a non-blocking notice shown when a free user exceeds the
-// saved-diagram limit. The diagram is still kept locally — this notice does NOT
-// block editing; it nudges toward upgrading. Presentational only.
+// REQ-SUB-5: shown when a user tries to save a NEW diagram while already holding
+// their plan's maximum. That diagram is not saved (not even locally); editing is
+// not blocked, and diagrams the user already owns keep saving. Presentational only.
 export interface LimitReachedNoticeProps {
   open: boolean;
   onOpenChange(o: boolean): void;
@@ -19,12 +19,12 @@ export function LimitReachedNotice({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="Saved on this device"
-        description={`You've reached your ${limit}-diagram limit. Saved on this device.`}
+        title="Diagram limit reached"
+        description={`Your plan holds up to ${limit} diagrams. This new diagram is not saved.`}
       >
         <div data-testid="limit-notice" className="flex flex-col gap-3">
           <p className="text-[13px] text-ondark-muted">
-            Upgrade to keep saving and syncing more diagrams to the cloud.
+            Upgrade, or delete a diagram you no longer need, then save again.
           </p>
           <div className="flex justify-end gap-2">
             <Button
