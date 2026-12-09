@@ -485,7 +485,7 @@ test('SUB-3 — anonymous Upgrade → sign-in → resumes checkout', async ({ pa
     .toBe(1);
 });
 
-test('SUB-4 — free user at the 10-diagram cap: a NEW diagram is refused with a notice, nothing written', async ({ page }) => {
+test('SUB-4 — free user at the 10-diagram cap: a NEW diagram is refused with a notice, nothing written', async ({ page }, testInfo) => {
   const email = 'sub4@test.local';
   const uid = uidForEmail(email);
   const ten = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`own${i}`, true]));
@@ -501,6 +501,7 @@ test('SUB-4 — free user at the 10-diagram cap: a NEW diagram is refused with a
   await expect(notice).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('dialog')).toContainText('up to 10 diagrams');
   await expect(page.locator('[data-testid="limit-upgrade"]')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('SUB-4-cap-notice.png') });
   await expect(page.locator('[data-testid="header-savestate"]')).not.toHaveAttribute('data-state', 'saved');
   const userDoc = await getDoc(`users/${uid}`);
   expect(Object.keys(userDoc.items).sort()).toEqual(Object.keys(ten).sort());
