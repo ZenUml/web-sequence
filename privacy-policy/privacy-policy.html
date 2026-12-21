@@ -174,7 +174,7 @@
         <td>Via Confluence</td>
         <td>No</td>
         <td>Atlassian Confluence is the system of record; a verbatim copy of each saved diagram is also mirrored to our backend (Cloudflare).</td>
-        <td>Pseudonymous usage metadata via Mixpanel (no diagram content). Optional opt-in AI features and Live Agent Link. Session replay for a percentage of sessions. Masked session replay of the diagram editor and the edit-mode insert hint banner via Microsoft Clarity, not collected in the EEA, UK or Switzerland.</td>
+        <td>Pseudonymous usage metadata via Mixpanel (no diagram content). Optional opt-in AI features and Live Agent Link. Session replay for a percentage of sessions. Masked session replay of the diagram editor, fullscreen view, the edit-mode insert hint banner, and the onboarding welcome dialog that the app may show on a published page of a newly installed site via Microsoft Clarity, not collected in the EEA, UK or Switzerland.</td>
       </tr>
       <tr>
         <td><strong>IntelliJ IDEA &amp; VS Code Plugins</strong></td>
@@ -260,7 +260,7 @@
     </ul>
     <p><strong>Session replay</strong>: For a configurable percentage of sessions, Mixpanel records a replay of the session (a reconstruction of on-screen interactions). This is controlled by a server-side setting and uses Mixpanel's default masking behaviour. Session replay is separate from the event analytics described above.</p>
     <h3>Microsoft Clarity session replay</h3>
-    <p>In the Confluence app's diagram editor and fullscreen view, and in the insert-a-diagram hint banner shown above a page while it is being edited, we use <strong>Microsoft Clarity</strong> to record how the page is used, so we can find usability problems. Clarity records clicks, scrolls, mouse movement and page layout, plus browser and device type and a random Clarity visitor ID.</p>
+    <p>In the Confluence app's diagram editor, fullscreen view, the insert-a-diagram hint banner shown above a page while it is being edited, and the onboarding welcome dialog that the app may show on a published page of a newly installed site, we use <strong>Microsoft Clarity</strong> to record how the page is used, so we can find usability problems. Clarity records clicks, scrolls, mouse movement and page layout, plus browser and device type and a random Clarity visitor ID.</p>
     <ul>
       <li><strong>All text and images are masked</strong> in the browser before anything is sent. Diagram source, diagram titles, rendered diagram labels and page content are not collected.</li>
       <li>To link a recording to the person who made it, we send your <strong>Atlassian account ID</strong> to Clarity as a custom user ID. The Clarity script hashes it (SHA-256) in your browser, so Microsoft stores only the hash. We send <strong>no email or name</strong>, and Clarity sets <strong>no cookies</strong> in our app.</li>
