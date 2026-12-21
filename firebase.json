@@ -11,6 +11,11 @@
         "source": "/ZenUML_Sequence_Diagram_addon_help.html",
         "destination": "/help.html",
         "type": 301
+      },
+      {
+        "regex": "^/privacy-policy/?$",
+        "destination": "/privacy-policy/privacy-policy.html",
+        "type": 301
       }
     ],
     "rewrites": [
