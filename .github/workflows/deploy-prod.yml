@@ -15,11 +15,11 @@ jobs:
     environment: production
     steps:
       # Source and functions come from the published tag, as in conf-app.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name }}
       # Keep the runner available when rebuilding pre-migration release tags.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
           path: .release-policy
@@ -29,7 +29,7 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         with:
           firebase-service-account: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: extension-zip
           path: extension.zip
@@ -41,7 +41,7 @@ jobs:
     if: contains(github.event.release.body, '[publish-extension]')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: extension-zip
       - name: Upload and publish verified Chrome extension

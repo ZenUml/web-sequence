@@ -25,10 +25,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.ref }}
         run: gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
           path: .release-policy
