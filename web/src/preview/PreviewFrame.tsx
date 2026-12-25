@@ -306,8 +306,9 @@ export const PreviewFrame = forwardRef<PreviewHandle, PreviewFrameProps>(functio
   // Keep editor and presentation cameras independent: each entry to Present
   // starts fitted and centered, while Exit restores the editor's previous view.
   const presentationActive = fit && !embedMode && !svgMode;
-  const presentationZoom = useMemo<PreviewZoom>(() => ({ kind: 'manual', scale: fitScale }),
-    [fit, fitScale, contentSize?.width, contentSize?.height, viewport?.width, viewport?.height]);
+  // A new command resets manual zoom and pan. Refit on entry or viewport resize,
+  // but let fragment collapse/expand update the default fit without resetting the view.
+  const presentationZoom = useMemo<PreviewZoom>(() => ({ kind: 'fit' }), [presentationActive, viewport]);
   const presentationOffset = contentSize && viewport && viewport.width > 0 && viewport.height > 0
     ? { x: (viewport.width - contentSize.width * fitScale) / 2, y: (viewport.height - contentSize.height * fitScale) / 2 }
     : { x: 0, y: 0 };
