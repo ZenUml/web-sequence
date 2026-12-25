@@ -826,6 +826,34 @@ describe('PreviewFrame', () => {
     expect(container.querySelector('iframe')).toBe(iframe);
   });
 
+  it('keeps the zoom and position in Present when a fragment collapses and expands', () => {
+    const props = { code: 'A.b', stickyOffset: 0 };
+    const { container, getByTestId, rerender, unmount } = render(<PreviewFrame {...props} />);
+    const iframe = container.querySelector('iframe')!;
+    const viewport = getByTestId('preview-viewport');
+    Object.defineProperties(viewport, { clientWidth: { value: 800 }, clientHeight: { value: 600 } });
+    const resizeDiagram = (height: number) => act(() => window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow, data: { type: 'contentSize', width: 600, height },
+    })));
+
+    rerender(<PreviewFrame {...props} fit />);
+    resizeDiagram(400);
+    expect(iframe.style.transform).toBe('translate(100px, 100px) scale(1)');
+    resizeDiagram(1200);
+    expect(iframe.style.transform).toBe('translate(250px, 0px) scale(0.5)');
+    fireEvent.wheel(viewport, { clientX: 400, clientY: 200, deltaY: -Math.log(4) / 0.002 });
+    const zoomed = iframe.style.transform;
+    expect(zoomed).toBe('translate(-200px, -600px) scale(2)');
+
+    resizeDiagram(400);
+    expect(iframe.style.height).toBe('400px');
+    expect(iframe.style.transform).toBe(zoomed);
+    resizeDiagram(1200);
+    expect(iframe.style.height).toBe('1200px');
+    expect(iframe.style.transform).toBe(zoomed);
+    unmount();
+  });
+
   // PHASE 2 fit: when `fit` AND a contentSize arrives, the iframe is sized to its
   // natural px and gets a centered camera transform. In jsdom ResizeObserver is an
   // inert stub and the wrapper has no layout (clientWidth 0) → the guarded measure

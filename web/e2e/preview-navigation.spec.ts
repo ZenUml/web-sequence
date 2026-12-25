@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { clearEditor } from './helpers/editor';
 
 const frame = (page: Page) => page.locator('iframe[title="ZenUML preview"]');
 const preview = (page: Page) => page.getByTestId('preview-viewport');
@@ -414,6 +415,33 @@ test('Present uses an independent fit camera and restores the editor camera', as
   const resetFrameBox = await box(frame(page));
   expect(Math.abs(resetFrameBox.x + resetFrameBox.width / 2 - (resetViewportBox.x + resetViewportBox.width / 2))).toBeLessThanOrEqual(2);
   expect(Math.abs(resetFrameBox.y + resetFrameBox.height / 2 - (resetViewportBox.y + resetViewportBox.height / 2))).toBeLessThanOrEqual(2);
+});
+
+test('Present keeps the zoomed view when collapsing and expanding an ALT fragment', async ({ page }) => {
+  await clearEditor(page);
+  const steps = Array.from({ length: 32 }, (_, i) => `  A -> B: Step ${i + 1}`);
+  await page.keyboard.insertText(['A -> B: Start', 'if (confirmed) {', ...steps, '}', 'B -> A: End'].join('\n'));
+  const header = frame(page).contentFrame().locator('.fragment .collapsible-header');
+  await expect(header).toBeVisible();
+  await page.getByTestId('header-present').click();
+  await expect(page.getByTestId('preview-fullscreen')).toBeVisible();
+  await expect.poll(async () => readScale(await transform(page))).toBeLessThan(1);
+  const height = () => frame(page).evaluate(el => el.clientHeight);
+  const expandedHeight = await height();
+
+  await header.hover();
+  await page.mouse.wheel(0, -400);
+  await expect.poll(async () => readScale(await transform(page))).toBeGreaterThan(1);
+  const zoomed = await transform(page);
+
+  // Wait for the host to apply the new diagram dimensions before checking the camera.
+  const toggle = header.locator('.cursor-pointer');
+  await toggle.click();
+  await expect.poll(height).toBeLessThan(expandedHeight);
+  expect(await transform(page)).toBe(zoomed);
+  await toggle.click();
+  await expect.poll(height).toBe(expandedHeight);
+  expect(await transform(page)).toBe(zoomed);
 });
 
 test('Present inherits a disabled hand tool and keeps its camera fixed', async ({ page }) => {
